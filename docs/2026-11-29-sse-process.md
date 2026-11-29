@@ -70,14 +70,14 @@ pnpm -r build
 |---|---|---|
 | P1-5 | 报销单内容快照 | ✅ |
 | P1-6 | 发票核对历史版本 | ✅ |
-| P1-7 | 导出补齐 + XLSX + 备份恢复 | ⏳ 分支 `feat/p1-7-export-backup-restore` 已实现，待 rebase 合并 |
+| P1-7 | 导出补齐 + XLSX + 备份恢复 | ✅（已合并 master，见 P1-7 集成段） |
 | P1-8 | 统计口径一致性 | ✅ |
 | P1-9 | 真实部门 CRUD | ✅ |
 | P1-10 | MCP Key 管理界面 + 哈希存储 | ✅（本会话 P1-10 段） |
 | P1-11 | 导航按角色过滤 | ✅ |
 | P1-12 | 只读审计员角色 + 审计查询页面 | ✅ |
 
-**剩余：** 仅 P1-7 分支合入。
+**剩余：** 无（P1 全部完成）。
 
 ---
 
@@ -140,4 +140,46 @@ docker compose exec -T postgres psql -U sse -d sse -c "\d mcp_api_keys"
 3. 吊销后 REST 登录立即 401/403；MCP 直连在 60s 内失效。
 4. 轮换后旧 key 失效、新 key 可用。
 5. 过期时间设置为过去 → 状态“已过期”，登录拒绝。
+
+---
+
+# P1-7 集成：导出 + 备份恢复并入 master
+
+> 分支 `feat/p1-7-export-backup-restore` 已合并 master（merge commit + 适配修复）。
+> 自包含新包 `@sse/backup`、导出服务与页面按分支原样并入；本项**无新增数据库迁移**。
+
+## 一、冲突与修复
+
+| 位置 | 处理 |
+|---|---|
+| `api/src/index.ts` | 同时挂载 `/admin/backups` 与 `/audit` |
+| `api/src/routes/statistics.ts` | 保留 P1-7 导出实现（CSV/JSON/XLSX + 审计），移除旧查询分支 |
+| `web/layouts/DefaultLayout.vue` | 采用 master 的 `permissions.ts` 导航 |
+| `services/report-export.ts` | 改用 `buildStatisticsPredicate(filter)` + `JOIN departments`，适配 P1-9（`users.department` 已删除） |
+| `web/permissions.ts` / 测试 | 新增「备份与恢复」`/admin/backups`（`ADMIN_ROLES`） |
+| `web/router` | `/admin/backups` 改用 `allowedRoles: ADMIN_ROLES` |
+
+## 二、行为
+
+- `/statistics/export?format=csv|json|xlsx`：导出当前筛选范围内全部状态，含明细/发票/审批链/付款；仅 finance/admin（审计员 403）。
+- `/admin/backups`（admin-only）：创建/列表/下载/校验/上传/恢复/演练清理；`BACKUP_RESTORE_ENABLED=true` 才允许恢复/清理。
+- 备份/恢复使用表结构自省，兼容 025–029 迁移后的列（含哈希化 `mcp_api_keys`）。
+
+## 三、验证
+
+```text
+pnpm -r test    -> 1009 passed（web 130 / api 262 / ontology 182 / ai 109 / db 95 /
+                              core 75 / mcp 60 / auth 38 / notifications 34 / backup 24）
+pnpm -r build   -> 12/12（含新包 @sse/backup）
+```
+
+## 四、部署
+
+```bash
+git pull --ff-only
+pnpm install --frozen-lockfile   # 接入 @sse/backup / exceljs
+pnpm -r build
+# 无新迁移；重启 API / Web
+# 若启用备份恢复：BACKUP_RESTORE_ENABLED=true，并配置 BACKUP_DIR / MinIO 备份桶
+```
 
