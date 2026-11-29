@@ -12,6 +12,7 @@ import {
   checkRateLimit,
   pruneRateLimitStore,
   MAX_PASSWORD_BYTES,
+  hashMcpApiKey,
 } from '@sse/auth';
 import type { RateLimitWindow } from '@sse/auth';
 import { AppError } from '../middleware/error';
@@ -208,12 +209,13 @@ router.post(
       throw new AppError(400, 'INVALID_PARAMS', '请提供 apiKey');
     }
 
+    const keyHash = hashMcpApiKey(apiKey);
     const { rows } = await pool.query(
-      `SELECT key, user_id, role, is_active
+      `SELECT user_id, is_active
        FROM mcp_api_keys
-      WHERE key = $1
+      WHERE key_hash = $1
         AND (expires_at IS NULL OR expires_at > NOW())`,
-      [apiKey]
+      [keyHash]
     );
     if (rows.length === 0) {
       await auditApiKeyLogin(req, 'failure', 'invalid_key');
@@ -235,6 +237,11 @@ router.post(
       await auditApiKeyLogin(req, 'failure', 'user_disabled', user.id);
       throw new AppError(403, 'UNAUTHORIZED', '账号已被禁用');
     }
+
+    // Best-effort "last used" timestamp for the admin key console.
+    await pool
+      .query('UPDATE mcp_api_keys SET last_used_at = NOW() WHERE key_hash = $1', [keyHash])
+      .catch(() => {});
 
     // The user row is the source of truth for role/department. The key only
     // proves identity; a stale key must not preserve an elevated role.

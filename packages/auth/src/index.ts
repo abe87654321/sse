@@ -6,6 +6,8 @@ export {
   generateMcpApiKey,
 } from './jwt';
 
+export { hashMcpApiKey } from './mcp-key';
+
 export {
   getPermissions,
   canViewReport,

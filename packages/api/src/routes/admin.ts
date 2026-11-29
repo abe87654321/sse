@@ -6,8 +6,9 @@ import {
   PgApproverAssignmentRepo,
   ApproverConflictError,
   pool,
+  withTransaction,
 } from '@sse/db';
-import { authMiddleware, hashPassword, validatePassword } from '@sse/auth';
+import { authMiddleware, hashPassword, validatePassword, generateMcpApiKey, hashMcpApiKey } from '@sse/auth';
 import { requireRole } from '../middleware/rbac';
 import { UserRole } from '@sse/shared';
 import { welcomeMessage } from '@sse/notifications';
@@ -1278,6 +1279,157 @@ router.delete('/reasoning-rules/:id', asyncWrap(async (req, res) => {
   await new PgReasoningRuleRepo().delete(req.params.id);
   res.json({ message: '已删除' });
 }));
+
+// ========== MCP API Key 管理 ==========
+
+const MCP_KEY_SELECT = `SELECT k.id, k.name, k.user_id, u.name AS user_name, u.role AS user_role,
+       k.is_active, k.expires_at, k.last_used_at, k.revoked_at, k.created_at
+  FROM mcp_api_keys k
+  JOIN users u ON u.id = k.user_id`;
+
+function mapMcpKeyRow(row: any) {
+  const expired = row.expires_at ? new Date(row.expires_at).getTime() <= Date.now() : false;
+  const revoked = !row.is_active || !!row.revoked_at;
+  return {
+    id: row.id,
+    name: row.name,
+    userId: row.user_id,
+    userName: row.user_name,
+    userRole: row.user_role,
+    status: revoked ? 'revoked' : expired ? 'expired' : 'active',
+    isActive: row.is_active,
+    expiresAt: row.expires_at,
+    lastUsedAt: row.last_used_at,
+    revokedAt: row.revoked_at,
+    createdAt: row.created_at,
+  };
+}
+
+function parseOptionalIso(value: unknown, label: string): string | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null || value === '') return null;
+  if (typeof value !== 'string' || Number.isNaN(Date.parse(value))) {
+    throw new AppError(400, 'INVALID_PARAMS', `${label} 时间格式无效`);
+  }
+  return new Date(value).toISOString();
+}
+
+async function loadActiveUser(userId: string) {
+  const { rows } = await pool.query('SELECT id, name, role, status FROM users WHERE id = $1', [userId]);
+  const user = rows[0];
+  if (!user) throw new AppError(404, 'NOT_FOUND', '用户不存在');
+  if (user.status !== 'active') throw new AppError(400, 'INVALID_PARAMS', '用户未启用，不能签发密钥');
+  return user;
+}
+
+router.get(
+  '/mcp-keys',
+  asyncWrap(async (_req, res) => {
+    const { rows } = await pool.query(`${MCP_KEY_SELECT} ORDER BY k.created_at DESC`);
+    res.json(rows.map(mapMcpKeyRow));
+  })
+);
+
+router.post(
+  '/mcp-keys',
+  asyncWrap(async (req, res) => {
+    const userId = req.body?.userId;
+    if (!userId || typeof userId !== 'string') {
+      throw new AppError(400, 'INVALID_PARAMS', '请选择绑定用户');
+    }
+    const name =
+      typeof req.body?.name === 'string' && req.body.name.trim() ? req.body.name.trim() : 'MCP Key';
+    const expiresAt = parseOptionalIso(req.body?.expiresAt, '过期时间') ?? null;
+    const user = await loadActiveUser(userId);
+    const plaintext = generateMcpApiKey();
+    const { rows } = await pool.query(
+      `INSERT INTO mcp_api_keys (key_hash, user_id, role, name, expires_at, is_active)
+       VALUES ($1, $2, $3, $4, $5, true)
+       RETURNING id, name, user_id, is_active, expires_at, last_used_at, revoked_at, created_at`,
+      [hashMcpApiKey(plaintext), user.id, user.role, name, expiresAt]
+    );
+    res.status(201).json({
+      ...mapMcpKeyRow({ ...rows[0], user_name: user.name, user_role: user.role }),
+      key: plaintext,
+    });
+  })
+);
+
+router.post(
+  '/mcp-keys/:id/revoke',
+  asyncWrap(async (req, res) => {
+    const { rows } = await pool.query(
+      `UPDATE mcp_api_keys SET is_active = false, revoked_at = NOW()
+        WHERE id = $1 RETURNING id`,
+      [req.params.id]
+    );
+    if (rows.length === 0) throw new AppError(404, 'NOT_FOUND', '密钥不存在');
+    res.json({ message: '已吊销' });
+  })
+);
+
+router.post(
+  '/mcp-keys/:id/rotate',
+  asyncWrap(async (req, res) => {
+    const { rows } = await pool.query(
+      'SELECT id, user_id, name, expires_at FROM mcp_api_keys WHERE id = $1',
+      [req.params.id]
+    );
+    const existing = rows[0];
+    if (!existing) throw new AppError(404, 'NOT_FOUND', '密钥不存在');
+    const user = await loadActiveUser(existing.user_id);
+    const plaintext = generateMcpApiKey();
+
+    const created = await withTransaction(pool, async (client) => {
+      await client.query(
+        'UPDATE mcp_api_keys SET is_active = false, revoked_at = NOW() WHERE id = $1',
+        [existing.id]
+      );
+      const result = await client.query(
+        `INSERT INTO mcp_api_keys (key_hash, user_id, role, name, expires_at, is_active)
+         VALUES ($1, $2, $3, $4, $5, true)
+         RETURNING id, name, user_id, is_active, expires_at, last_used_at, revoked_at, created_at`,
+        [hashMcpApiKey(plaintext), user.id, user.role, existing.name || 'MCP Key', existing.expires_at ?? null]
+      );
+      return result.rows[0];
+    });
+
+    res.json({
+      ...mapMcpKeyRow({ ...created, user_name: user.name, user_role: user.role }),
+      key: plaintext,
+    });
+  })
+);
+
+router.patch(
+  '/mcp-keys/:id',
+  asyncWrap(async (req, res) => {
+    const fields: string[] = [];
+    const values: any[] = [];
+    let idx = 1;
+    if (req.body?.name !== undefined) {
+      if (typeof req.body.name !== 'string' || !req.body.name.trim()) {
+        throw new AppError(400, 'INVALID_PARAMS', '名称不能为空');
+      }
+      fields.push(`name = $${idx++}`);
+      values.push(req.body.name.trim());
+    }
+    const expiresAt = parseOptionalIso(req.body?.expiresAt, '过期时间');
+    if (expiresAt !== undefined) {
+      fields.push(`expires_at = $${idx++}`);
+      values.push(expiresAt);
+    }
+    if (fields.length === 0) throw new AppError(400, 'INVALID_PARAMS', '无可修改的字段');
+    values.push(req.params.id);
+    const { rows } = await pool.query(
+      `UPDATE mcp_api_keys SET ${fields.join(', ')} WHERE id = $${idx} RETURNING id`,
+      values
+    );
+    if (rows.length === 0) throw new AppError(404, 'NOT_FOUND', '密钥不存在');
+    const detail = await pool.query(`${MCP_KEY_SELECT} WHERE k.id = $1`, [req.params.id]);
+    res.json(mapMcpKeyRow(detail.rows[0]));
+  })
+);
 
 async function syncUserToOntology(user: { id: string; name: string; phone: string; department: string }) {
   try {
