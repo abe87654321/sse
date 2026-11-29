@@ -86,6 +86,12 @@ export const NAV_ITEMS: readonly NavItem[] = [
     icon: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="7.5" cy="15.5" r="4.5"/><path d="M10.5 12.5L21 2m-3 3l3 3m-6 0l2 2"/></svg>',
   },
   {
+    path: '/admin/backups',
+    label: '备份与恢复',
+    roles: ADMIN_ROLES,
+    icon: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 11-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg>',
+  },
+  {
     path: '/admin/messages',
     label: '消息管理',
     roles: ADMIN_ROLES,

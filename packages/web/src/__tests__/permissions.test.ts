@@ -52,6 +52,7 @@ describe('navItemsForRole', () => {
       '/admin/users',
       '/admin/departments',
       '/admin/mcp-keys',
+      '/admin/backups',
       '/admin/messages',
       '/admin/reasoning-rules',
       '/admin/snapshots',

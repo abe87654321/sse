@@ -1,32 +1,20 @@
 import ExcelJS from 'exceljs';
+import { buildStatisticsPredicate, type StatisticsFilter } from '@sse/core';
 
 const MAX_REPORTS = 20000;
 
-export interface ReportExportFilter {
-  dateFrom?: string;
-  dateTo?: string;
-  department?: string;
-  userId?: string;
-}
-
-export async function loadReportExportDataset(client: any, filter: ReportExportFilter) {
-  const conditions: string[] = [];
-  const params: any[] = [];
-  let idx = 1;
-  if (filter.userId) { conditions.push(`er.user_id = $${idx++}`); params.push(filter.userId); }
-  if (filter.department) { conditions.push(`u.department = $${idx++}`); params.push(filter.department); }
-  if (filter.dateFrom) { conditions.push(`er.created_at >= $${idx++}::date`); params.push(filter.dateFrom); }
-  if (filter.dateTo) { conditions.push(`er.created_at < ($${idx++}::date + INTERVAL '1 day')`); params.push(filter.dateTo); }
-  const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+export async function loadReportExportDataset(client: any, filter: StatisticsFilter) {
+  const predicate = buildStatisticsPredicate(filter);
 
   const { rows: reportRows } = await client.query(
-    `SELECT er.*, u.name AS applicant_name, u.department
+    `SELECT er.*, u.name AS applicant_name, d.name AS department
        FROM expense_reports er
        JOIN users u ON u.id = er.user_id
-       ${where}
+       JOIN departments d ON d.id = u.department_id
+       ${predicate.where}
       ORDER BY er.created_at DESC
       LIMIT ${MAX_REPORTS + 1}`,
-    params
+    predicate.params
   );
   if (reportRows.length > MAX_REPORTS) throw new Error('EXPORT_TOO_LARGE');
 
