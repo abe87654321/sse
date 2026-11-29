@@ -1,7 +1,7 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import type { RouteRecordRaw } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
-import { ADMIN_ROLES, ALL_ROLES, APPROVER_ROLES, resolveGuard } from '@/permissions'
+import { ADMIN_ROLES, ALL_ROLES, APPROVER_ROLES, AUDITOR_ROLES, READ_ALL_ROLES, resolveGuard } from '@/permissions'
 
 declare module 'vue-router' {
   interface RouteMeta {
@@ -30,31 +30,31 @@ const routes: RouteRecordRaw[] = [
         path: 'dashboard',
         name: 'Dashboard',
         component: () => import('@/pages/Dashboard.vue'),
-        meta: { title: '工作台', icon: 'Monitor' }
+        meta: { title: '工作台', icon: 'Monitor', allowedRoles: ALL_ROLES }
       },
       {
         path: 'expenses',
         name: 'Expenses',
         component: () => import('@/pages/ExpenseList.vue'),
-        meta: { title: '报销列表', icon: 'List' }
+        meta: { title: '报销列表', icon: 'List', allowedRoles: READ_ALL_ROLES }
       },
       {
         path: 'expenses/new',
         name: 'ExpenseNew',
         component: () => import('@/pages/ExpenseForm.vue'),
-        meta: { title: '新建报销', icon: 'Plus' }
+        meta: { title: '新建报销', icon: 'Plus', allowedRoles: ALL_ROLES }
       },
       {
         path: 'expenses/:id/edit',
         name: 'ExpenseEdit',
         component: () => import('@/pages/ExpenseForm.vue'),
-        meta: { title: '编辑报销', hidden: true }
+        meta: { title: '编辑报销', hidden: true, allowedRoles: ALL_ROLES }
       },
       {
         path: 'expenses/:id',
         name: 'ExpenseDetail',
         component: () => import('@/pages/ExpenseDetail.vue'),
-        meta: { title: '报销详情', hidden: true }
+        meta: { title: '报销详情', hidden: true, allowedRoles: READ_ALL_ROLES }
       },
       {
         path: 'approvals',
@@ -72,7 +72,7 @@ const routes: RouteRecordRaw[] = [
         path: 'statistics',
         name: 'Statistics',
         component: () => import('@/pages/Statistics.vue'),
-        meta: { title: '统计分析', icon: 'DataAnalysis', allowedRoles: ALL_ROLES }
+        meta: { title: '统计分析', icon: 'DataAnalysis', allowedRoles: READ_ALL_ROLES }
       },
       {
         path: 'notifications',
@@ -126,7 +126,13 @@ const routes: RouteRecordRaw[] = [
         path: '/ontology',
         name: 'ontology',
         component: () => import('../pages/Ontology.vue'),
-        meta: { title: '本体可视化', icon: 'Share' },
+        meta: { title: '本体可视化', icon: 'Share', allowedRoles: READ_ALL_ROLES },
+      },
+      {
+        path: 'audit',
+        name: 'AuditLog',
+        component: () => import('@/pages/AuditLog.vue'),
+        meta: { title: '审计日志', icon: 'Document', allowedRoles: AUDITOR_ROLES }
       },
       {
         path: 'forbidden',

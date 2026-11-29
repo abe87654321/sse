@@ -84,7 +84,7 @@ async function handleLogin() {
   try {
     const res = await authApi.login({ phone: form.phone, password: form.password })
     auth.setAuth(res.data.accessToken, res.data.user)
-    router.push('/dashboard')
+    router.push(res.data.user?.role === 'auditor' ? '/audit' : '/dashboard')
   } catch (err: any) {
     const msg = err?.response?.data?.error?.message || '登录失败'
     errors.phone = msg

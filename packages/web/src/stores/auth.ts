@@ -16,6 +16,7 @@ export interface UserCapabilities {
   canExport: boolean
   canManageUsers: boolean
   canManageRules: boolean
+  canViewAudit?: boolean
 }
 
 export interface UserInfo {

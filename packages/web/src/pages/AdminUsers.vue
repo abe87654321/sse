@@ -287,6 +287,7 @@ const roleOptions = [
   { value: 'admin', label: '管理员' },
   { value: 'dept_approver', label: '部门审批人' },
   { value: 'finance', label: '财务' },
+  { value: 'auditor', label: '审计员' },
   { value: 'employee', label: '员工' }
 ]
 const roleWhitelist = roleOptions.map(r => r.value)

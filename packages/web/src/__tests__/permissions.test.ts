@@ -3,6 +3,8 @@ import {
   ADMIN_ROLES,
   ALL_ROLES,
   APPROVER_ROLES,
+  AUDITOR_ROLES,
+  READ_ALL_ROLES,
   canAccessRoute,
   navItemsForRole,
   resolveGuard,
@@ -45,12 +47,22 @@ describe('navItemsForRole', () => {
       '/approvals',
       '/statistics',
       '/ontology',
+      '/audit',
       '/admin',
       '/admin/users',
       '/admin/departments',
       '/admin/messages',
       '/admin/reasoning-rules',
       '/admin/snapshots',
+    ])
+  })
+
+  it('gives auditors read-only business views plus the audit log', () => {
+    expect(paths('auditor')).toEqual([
+      '/expenses',
+      '/statistics',
+      '/ontology',
+      '/audit',
     ])
   })
 
@@ -82,6 +94,7 @@ describe('roleLabel', () => {
     expect(roleLabel('dept_approver')).toBe('部门审批人')
     expect(roleLabel('finance')).toBe('财务')
     expect(roleLabel('admin')).toBe('系统管理员')
+    expect(roleLabel('auditor')).toBe('审计员')
   })
 
   it('falls back for unknown or missing roles', () => {
@@ -123,6 +136,24 @@ describe('resolveGuard', () => {
         resolveGuard({ isLoggedIn: true, role, meta: { allowedRoles: ALL_ROLES } })
       ).toBe('allow')
     }
+  })
+
+  it('lets an auditor read business views and the audit log', () => {
+    expect(
+      resolveGuard({ isLoggedIn: true, role: 'auditor', meta: { allowedRoles: READ_ALL_ROLES } })
+    ).toBe('allow')
+    expect(
+      resolveGuard({ isLoggedIn: true, role: 'auditor', meta: { allowedRoles: AUDITOR_ROLES } })
+    ).toBe('allow')
+  })
+
+  it('keeps auditors out of dashboard-only and admin routes', () => {
+    expect(
+      resolveGuard({ isLoggedIn: true, role: 'auditor', meta: { allowedRoles: ALL_ROLES } })
+    ).toBe('forbidden')
+    expect(
+      resolveGuard({ isLoggedIn: true, role: 'auditor', meta: { allowedRoles: ADMIN_ROLES } })
+    ).toBe('forbidden')
   })
 
   it('fails closed for a ghost role on a restricted route', () => {

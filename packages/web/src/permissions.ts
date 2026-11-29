@@ -1,4 +1,4 @@
-export type Role = 'employee' | 'dept_approver' | 'finance' | 'admin'
+export type Role = 'employee' | 'dept_approver' | 'finance' | 'admin' | 'auditor'
 
 export interface NavItem {
   path: string
@@ -11,6 +11,16 @@ export const ALL_ROLES: readonly Role[] = ['employee', 'dept_approver', 'finance
 export const APPROVER_ROLES: readonly Role[] = ['dept_approver', 'finance', 'admin']
 export const FINANCE_ROLES: readonly Role[] = ['finance', 'admin']
 export const ADMIN_ROLES: readonly Role[] = ['admin']
+export const AUDITOR_ROLES: readonly Role[] = ['auditor', 'admin']
+// Roles that may read all business data. Auditors are read-only but see
+// every report/statistics/ontology view; writes stay blocked server-side.
+export const READ_ALL_ROLES: readonly Role[] = [
+  'employee',
+  'dept_approver',
+  'finance',
+  'admin',
+  'auditor',
+]
 
 export const APPROVER_ROLE_NAMES: readonly string[] = APPROVER_ROLES
 
@@ -24,7 +34,7 @@ export const NAV_ITEMS: readonly NavItem[] = [
   {
     path: '/expenses',
     label: '报销列表',
-    roles: ALL_ROLES,
+    roles: READ_ALL_ROLES,
     icon: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>',
   },
   {
@@ -36,14 +46,20 @@ export const NAV_ITEMS: readonly NavItem[] = [
   {
     path: '/statistics',
     label: '统计分析',
-    roles: ALL_ROLES,
+    roles: READ_ALL_ROLES,
     icon: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>',
   },
   {
     path: '/ontology',
     label: '本体可视化',
-    roles: ALL_ROLES,
+    roles: READ_ALL_ROLES,
     icon: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="5" r="2.5"/><circle cx="5" cy="19" r="2.5"/><circle cx="19" cy="19" r="2.5"/><line x1="12" y1="7.5" x2="6.5" y2="17"/><line x1="12" y1="7.5" x2="17.5" y2="17"/><line x1="7" y1="17.5" x2="17" y2="17.5"/></svg>',
+  },
+  {
+    path: '/audit',
+    label: '审计日志',
+    roles: AUDITOR_ROLES,
+    icon: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 11l3 3 8-8"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>',
   },
   {
     path: '/admin',
@@ -88,6 +104,7 @@ const ROLE_LABELS: Record<string, string> = {
   dept_approver: '部门审批人',
   finance: '财务',
   admin: '系统管理员',
+  auditor: '审计员',
 }
 
 export function navItemsForRole(role: string | undefined): NavItem[] {
