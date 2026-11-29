@@ -106,7 +106,7 @@ Hexagonal Architecture (Ports & Adapters) — core business logic has zero frame
 | Ontology | N3.js + RDF/JS + Custom Reasoner |
 | Messaging | SMTP (nodemailer) + Aliyun SMS |
 | Protocol | MCP (@modelcontextprotocol/sdk) + SCIM 2.0 |
-| Auth | JWT + RBAC (4 roles) |
+| Auth | JWT + RBAC (5 roles) |
 | Monorepo | pnpm workspaces |
 
 ---
@@ -119,6 +119,7 @@ Hexagonal Architecture (Ports & Adapters) — core business logic has zero frame
 | ✅ Dept. Approver / 部门审批人 | Approve reports from own department |
 | 💰 Finance / 财务 | Full-company data, export, payment processing |
 | ⚙️ Admin / 管理员 | User/role/rule management, broadcast messages, AI config, MDM setup |
+| 🔎 Auditor / 审计员 | Read-only: all reports/statistics/ontology + audit log; no writes |
 
 ---
 

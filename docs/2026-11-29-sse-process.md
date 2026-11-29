@@ -1,0 +1,80 @@
+# SSE 开发过程记录（2026-11-29 · P1-12）
+
+> 对应 `docs/2026-11-12-sse-multi-role-analysis.md` P1 第 12 项：
+> “增加只读审计员角色与审计查询页面。”
+>
+> 设计：`docs/superpowers/specs/2026-11-29-p1-12-auditor-role-design.md`
+> TDD 证据：`docs/testing/auditor-role.tdd.md`
+
+---
+
+## 一、落地内容
+
+| 层 | 变更 |
+|---|---|
+| shared | `UserRole.AUDITOR = 'auditor'` |
+| auth | `ROLE_PERMISSIONS` 审计员全 `false`；`canViewReport=true`、`canWriteReport=false`、`resolveDataScope='all'` |
+| api middleware | 新增 `requireWritable()`：审计员非 `GET/HEAD/OPTIONS` 一律 `403 READ_ONLY` |
+| api | 新增 `routes/audit.ts`（`GET /audit/events`，admin+auditor）；`admin.ts` 复用 `queryAuditEvents` 保留 `GET /admin/audit-events`（仅 admin） |
+| api | `expenses`/`approvals` 挂 `requireWritable`；列表全量；`viewerActions` 对审计员全 false；回单/发票/重复票沿用 finance/admin 脱敏口径 |
+| api | `ontology` 仅对无角色校验的 `POST /submit-from-text` 挂 `requireWritable`；`ontology-v2` 写接口已限 admin |
+| api | `auth.buildCapabilities`：审计员 `canSubmit=false`、新增 `canViewAudit` |
+| api | `admin`：`/users/validate` 增加 auditor 计数；用户创建/更新新增 `assertKnownRole` 服务端校验 |
+| api | `identity-role-policy`：auditor 入 KNOWN/PRIVILEGED；默认白名单仅 employee，外部不可 provision，既有审计员不被降级 |
+| ontology | `graph-scope` 将审计员纳入全量读 |
+| web | `permissions`：`AUDITOR_ROLES`、`READ_ALL_ROLES`、`/audit` 导航与“审计员”标签 |
+| web | 路由：`/audit` 仅 admin+auditor；`/dashboard`、报销表单用 `ALL_ROLES`（不含审计员）；报销列表/详情、统计、本体用 `READ_ALL_ROLES` |
+| web | `Login` 审计员登录跳 `/audit`；新增 `AuditLog.vue`（筛选/分页/详情）；`AdminUsers` 角色下拉含“审计员” |
+
+## 二、权限与脱敏口径
+
+- 审计员：全量只读（报销列表/详情、统计、本体、审计日志）；无提交/审批/付款/编辑/删除/导出/管理。
+- 报销详情：付款回单、付款审计日志、发票重复票对审计员隐藏。
+- 核对历史：审计员仅发票类，回单类 403，重复票脱敏。
+- `statistics/export` 保持 finance/admin。
+
+## 三、验证
+
+```text
+pnpm -r test    -> 952 passed（web 122 / core 75 / auth 36 / db 91 / ai 109 /
+                              notifications 34 / ontology 182 / api 243 / mcp 60）
+pnpm -r build   -> 11/11 个包完成
+```
+
+审查（typescript-reviewer / security-reviewer）结论：写路径均被 `requireWritable` 或既有角色校验覆盖；
+敏感明细脱敏正确；审计接口守卫、分页上限、日期校验正确；角色分配服务端校验到位。唯一提及项
+“审计接口限流”属 P2-16 通用 REST 限流，本项不处理。
+
+## 四、部署与复测
+
+无数据库迁移。仅需重新构建并重启 API / Web：
+
+```bash
+pnpm install --frozen-lockfile
+pnpm -r build
+# 重启 API + Web 静态站点
+```
+
+复测要点：
+
+1. 管理员在用户管理把某账号角色改为“审计员”。
+2. 该账号登录后进入 `/audit`；侧栏仅见报销列表、统计分析、本体可视化、审计日志。
+3. 打开任意报销单可查看，但无编辑/审批/付款按钮；直接访问 `/dashboard`、`/admin/**`、`/expenses/new` 进入无权限页。
+4. 调 `POST /expenses`、审批、导出等写接口返回 `403 READ_ONLY` / `权限不足`。
+5. 审计日志按来源/动作/结果/时间筛选与分页正常；详情可展开。
+6. 报销详情中回单、发票重复票对审计员不可见。
+
+## 五、P1 清单进度
+
+| 优先级 | 项 | 状态 |
+|---|---|---|
+| P1-5 | 报销单内容快照 | ✅ |
+| P1-6 | 发票核对历史版本 | ✅ |
+| P1-7 | 导出补齐 + XLSX + 备份恢复 | ⏳ 分支 `feat/p1-7-export-backup-restore` 已实现，待 rebase 合并 |
+| P1-8 | 统计口径一致性 | ✅ |
+| P1-9 | 真实部门 CRUD | ✅ |
+| P1-10 | MCP Key 管理界面 + 哈希存储 | 待处理 |
+| P1-11 | 导航按角色过滤 | ✅ |
+| P1-12 | 只读审计员角色 + 审计查询页面 | ✅（本次会话） |
+
+**剩余：** P1-10（MCP Key 生命周期），以及 P1-7 分支合入。
