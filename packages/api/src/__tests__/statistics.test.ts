@@ -1,4 +1,4 @@
-const mockQuery = jest.fn();
+﻿const mockQuery = jest.fn();
 const mockGetStatistics = jest.fn();
 const mockAudit = jest.fn();
 
@@ -146,7 +146,7 @@ describe('statistics data scope', () => {
 
     const [categorySql, categoryParams] = mockQuery.mock.calls[0];
     expect(categorySql).toContain('JOIN users u ON u.id = er.user_id');
-    expect(categorySql).toContain('u.department = $1');
+    expect(categorySql).toContain('u.department_id = (SELECT id FROM departments WHERE name = $1)');
     expect(categorySql).toContain('er.status = ANY($2)');
     expect(categoryParams).toEqual(['技术部', ['approved', 'paid']]);
 
@@ -171,7 +171,7 @@ describe('statistics data scope', () => {
     );
 
     const [categorySql, categoryParams] = mockQuery.mock.calls[0];
-    expect(categorySql).toContain('u.department = $1');
+    expect(categorySql).toContain('u.department_id = (SELECT id FROM departments WHERE name = $1)');
     expect(categorySql).toContain('er.status = ANY($2)');
     expect(categoryParams).toEqual(['市场部', ['approved', 'paid']]);
 
@@ -196,7 +196,7 @@ describe('statistics data scope', () => {
     );
 
     const [categorySql, categoryParams] = mockQuery.mock.calls[0];
-    expect(categorySql).not.toContain('u.department =');
+    expect(categorySql).not.toContain('departments WHERE name =');
     expect(categoryParams).toEqual([['approved', 'paid']]);
   });
 
@@ -226,8 +226,8 @@ describe('statistics data scope', () => {
     ]);
 
     const [deptSql, deptParams] = mockQuery.mock.calls[1];
-    expect(deptSql).toContain("COALESCE(u.department, '未分配')");
-    expect(deptSql).toContain('LEFT JOIN users u ON u.id = er.user_id');
+    expect(deptSql).toContain("COALESCE(d.name, '未分配')");
+    expect(deptSql).toContain('LEFT JOIN departments d ON d.id = u.department_id');
     expect(deptSql).toContain('er.status = ANY($3)');
     expect(deptParams).toEqual([
       '2026-01-01',
@@ -245,8 +245,19 @@ describe('statistics data scope', () => {
     ]);
   });
 
+  it('gives the auditor full read scope', async () => {
+    const token = signToken({ userId: 'u-aud', role: 'auditor', department: '审计部' });
+
+    const response = await fetch(`${url}/statistics`, {
+      headers: { authorization: `Bearer ${token}` },
+    });
+
+    expect(response.status).toBe(200);
+    expect(mockGetStatistics).toHaveBeenCalled();
+  });
+
   it('rejects unknown roles with 403 and does not query statistics', async () => {
-    const token = signToken({ userId: 'u-x', role: 'auditor', department: '技术部' });
+    const token = signToken({ userId: 'u-x', role: 'ghost', department: '技术部' });
 
     const response = await fetch(`${url}/statistics`, {
       headers: { authorization: `Bearer ${token}` },
@@ -269,6 +280,12 @@ describe('statistics export permissions', () => {
     expect(response.status).toBe(403);
     expect(mockGetStatistics).not.toHaveBeenCalled();
     expect(mockQuery).not.toHaveBeenCalled();
+
+    const auditor = signToken({ userId: 'u-aud', role: 'auditor', department: '审计部' });
+    const auditorResponse = await fetch(`${url}/statistics/export`, {
+      headers: { authorization: `Bearer ${auditor}` },
+    });
+    expect(auditorResponse.status).toBe(403);
   });
 
   it('lets finance export with an optional department filter', async () => {
@@ -282,7 +299,7 @@ describe('statistics export permissions', () => {
 
     expect(response.status).toBe(200);
     const [sql, params] = mockQuery.mock.calls[0];
-    expect(sql).toContain('u.department = $1');
+    expect(sql).toContain('u.department_id = (SELECT id FROM departments WHERE name = $1)');
     expect(params).toEqual(['市场部']);
   });
 

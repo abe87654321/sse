@@ -33,6 +33,7 @@ function resolveScope(req: Request) {
     role: req.user!.role,
     userId: req.user!.userId,
     department: req.user!.department,
+    approverDepartments: req.user!.approverDepartments,
   });
   if (scope.kind === 'deny') {
     throw new AppError(403, 'UNAUTHORIZED', '当前角色无权查看统计');
@@ -54,12 +55,20 @@ router.get(
       ? 'JOIN users u ON u.id = er.user_id'
       : '';
 
-    const stats = await expenseRepo.getStatistics(
-      filter.dateFrom,
-      filter.dateTo,
-      filter.department,
-      filter.userId
-    );
+    const stats = filter.departments
+      ? await expenseRepo.getStatistics(
+          filter.dateFrom,
+          filter.dateTo,
+          filter.department,
+          filter.userId,
+          filter.departments
+        )
+      : await expenseRepo.getStatistics(
+          filter.dateFrom,
+          filter.dateTo,
+          filter.department,
+          filter.userId
+        );
 
     const { rows: categoryStats } = await pool.query(
       `SELECT COALESCE(ec.name, '未分类') as category,
@@ -76,14 +85,15 @@ router.get(
     );
 
     const { rows: deptStats } = await pool.query(
-      `SELECT COALESCE(u.department, '未分配') as department,
+      `SELECT COALESCE(d.name, '未分配') as department,
               COALESCE(SUM(er.total_amount), 0) as total_amount,
               COUNT(*) as report_count,
               COUNT(*) as approved_count
        FROM expense_reports er
        LEFT JOIN users u ON u.id = er.user_id
+       LEFT JOIN departments d ON d.id = u.department_id
        ${spending.where}
-       GROUP BY COALESCE(u.department, '未分配')
+       GROUP BY COALESCE(d.name, '未分配')
        ORDER BY total_amount DESC`,
       spending.params
     );

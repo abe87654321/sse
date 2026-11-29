@@ -1,10 +1,11 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { resolveDataScope } from "@sse/auth";
+import { hashMcpApiKey, resolveDataScope } from "@sse/auth";
 
 export interface AuthContext {
   userId: string;
   role: string;
   department: string;
+  approverDepartments?: string[];
 }
 
 // Identity sources are kept separate so DB-backed keys can be refreshed
@@ -54,9 +55,16 @@ export async function refreshApiKeys(): Promise<void> {
   try {
     const { pool } = await import("@sse/db");
     const select = (expiryFilter: string) => pool.query(
-      `SELECT k.key, k.user_id, u.role, u.department
+      `SELECT k.key_hash, k.user_id, u.role, d.name AS department,
+              COALESCE((
+                SELECT json_agg(d2.name ORDER BY d2.name)
+                  FROM department_approvers da
+                  JOIN departments d2 ON d2.id = da.department_id
+                 WHERE da.user_id = u.id
+              ), '[]'::json) AS approver_departments
          FROM mcp_api_keys k
          JOIN users u ON u.id = k.user_id
+         JOIN departments d ON d.id = u.department_id
         WHERE k.is_active = true AND u.status = 'active'${expiryFilter}`,
     );
 
@@ -70,10 +78,13 @@ export async function refreshApiKeys(): Promise<void> {
 
     const next = new Map<string, AuthContext>();
     for (const row of rows) {
-      next.set(row.key, {
+      next.set(row.key_hash, {
         userId: row.user_id,
         role: row.role,
         department: row.department || "",
+        approverDepartments: Array.isArray(row.approver_departments)
+          ? row.approver_departments
+          : [],
       });
     }
     dbKeys.clear();
@@ -87,8 +98,31 @@ export function registerApiKey(key: string, ctx: AuthContext): void {
   manualKeys.set(key, ctx);
 }
 
+// Throttle best-effort last-used writes so a hot key doesn't update on every
+// request; 60s granularity is plenty for admin visibility.
+const DB_KEY_TOUCH_MS = 60_000;
+const touchedHashes = new Map<string, number>();
+
+async function touchDbKey(hash: string): Promise<void> {
+  const now = Date.now();
+  const last = touchedHashes.get(hash) ?? 0;
+  if (now - last < DB_KEY_TOUCH_MS) return;
+  touchedHashes.set(hash, now);
+  try {
+    const { pool } = await import("@sse/db");
+    await pool.query("UPDATE mcp_api_keys SET last_used_at = NOW() WHERE key_hash = $1", [hash]);
+  } catch {
+    /* best effort: usage timestamps must never block a tool call */
+  }
+}
+
 export function validateApiKey(key: string): AuthContext | null {
-  return manualKeys.get(key) ?? envKeys.get(key) ?? dbKeys.get(key) ?? null;
+  const direct = manualKeys.get(key) ?? envKeys.get(key);
+  if (direct) return direct;
+  const hash = hashMcpApiKey(key);
+  const ctx = dbKeys.get(hash);
+  if (ctx) void touchDbKey(hash);
+  return ctx ?? null;
 }
 
 export function resolveAuthContext(args?: Record<string, unknown>): AuthContext | null {
@@ -110,6 +144,9 @@ export function enforceReadAccess(
   if (scope.kind === "all") return true;
   if (scope.kind === "department") {
     return !!targetDepartment && scope.department === targetDepartment;
+  }
+  if (scope.kind === "departments") {
+    return !!targetDepartment && scope.departments.includes(targetDepartment);
   }
   if (scope.kind === "self") return scope.userId === targetUserId;
   return false;

@@ -1,11 +1,21 @@
 import { Router, Request, Response, NextFunction } from 'express';
-import { PgUserRepo, PgApprovalRuleRepo, PgAuditRepo, pool } from '@sse/db';
-import { authMiddleware, hashPassword, validatePassword } from '@sse/auth';
+import {
+  PgUserRepo,
+  PgApprovalRuleRepo,
+  PgDepartmentRepo,
+  PgApproverAssignmentRepo,
+  ApproverConflictError,
+  pool,
+  withTransaction,
+} from '@sse/db';
+import { authMiddleware, hashPassword, validatePassword, generateMcpApiKey, hashMcpApiKey } from '@sse/auth';
 import { requireRole } from '../middleware/rbac';
 import { UserRole } from '@sse/shared';
 import { welcomeMessage } from '@sse/notifications';
 import { AppError } from '../middleware/error';
 import { sendNotificationSafe } from '../services/notifications';
+import { syncDepartmentChange } from '../services/department-ontology';
+import { queryAuditEvents } from './audit';
 
 import { readFileSync, existsSync } from 'fs';
 import { join } from 'path';
@@ -22,8 +32,10 @@ import {
 import {
   createOCREngine,
   getSmartFillEngine,
+  getSmartFillVisionEngine,
   loadAiConfig,
   saveAiConfig,
+  visionEngineIssue,
 } from '../services/ai-engines';
 import {
   addTestHistory,
@@ -38,8 +50,18 @@ import { resetEngine } from './ontology-helpers';
 const router = Router();
 const userRepo = new PgUserRepo();
 const ruleRepo = new PgApprovalRuleRepo();
+const departmentRepo = new PgDepartmentRepo();
+const approverRepo = new PgApproverAssignmentRepo();
 
-const USER_COLUMNS = 'id, name, phone, email, department, role, parent_id, status, deleted_at, created_at, updated_at';
+const USER_COLUMNS = `u.id, u.name, u.phone, u.email, u.department_id, u.role, u.parent_id,
+  u.status, u.deleted_at, u.created_at, u.updated_at, d.name AS department,
+  COALESCE((
+    SELECT json_agg(json_build_object('id', d2.id, 'name', d2.name) ORDER BY d2.name)
+      FROM department_approvers da
+      JOIN departments d2 ON d2.id = da.department_id
+     WHERE da.user_id = u.id
+  ), '[]'::json) AS approver_departments`;
+const USER_FROM = 'FROM users u LEFT JOIN departments d ON d.id = u.department_id';
 
 const SAMPLE_INVOICE_PATH = join(
   __dirname,
@@ -49,6 +71,17 @@ const SAMPLE_INVOICE_PATH = join(
   '..',
   'docs',
   'dzfp_25362000000115126055_深圳市数恒纪元信息技术咨询企业（个人独资）_20251106105357.pdf',
+);
+
+// Built-in sample used to verify the screenshot-recognition vision model.
+const SAMPLE_VISION_PATH = join(
+  __dirname,
+  '..',
+  '..',
+  '..',
+  '..',
+  'docs',
+  'vision-fill-sample.png',
 );
 
 // ========== 简易内存限流 ==========
@@ -98,42 +131,78 @@ function enforceRateLimit(req: Request, _res: Response, next: NextFunction) {
 router.use(authMiddleware);
 router.use(requireRole(UserRole.ADMIN));
 
-let auditRepo: PgAuditRepo | null = null;
-function getAuditRepo(): PgAuditRepo {
-  if (!auditRepo) auditRepo = new PgAuditRepo();
-  return auditRepo;
+async function resolveDepartment(
+  body: any
+): Promise<{ id: string; name: string }> {
+  const rawId = body?.departmentId;
+  if (typeof rawId === 'string' && rawId.trim()) {
+    const dept = await departmentRepo.findById(rawId.trim());
+    if (!dept) throw new AppError(400, 'UNKNOWN_DEPARTMENT', '部门不存在');
+    return { id: dept.id, name: dept.name };
+  }
+  const rawName = body?.department;
+  if (typeof rawName === 'string' && rawName.trim()) {
+    const dept = await departmentRepo.findByName(rawName.trim());
+    if (!dept) throw new AppError(400, 'UNKNOWN_DEPARTMENT', '部门不存在');
+    return { id: dept.id, name: dept.name };
+  }
+  throw new AppError(400, 'INVALID_PARAMS', '部门不能为空');
 }
 
-function parseAuditDate(value: unknown, label: string): string | undefined {
-  if (value === undefined || value === '') return undefined;
-  if (typeof value !== 'string' || Number.isNaN(Date.parse(value))) {
-    throw new AppError(400, 'INVALID_PARAMS', `${label} 时间格式无效`);
+const ASSIGNABLE_APPROVER_ROLES = new Set<string>([UserRole.DEPT_APPROVER, UserRole.ADMIN]);
+const KNOWN_ROLES = new Set<string>([
+  UserRole.EMPLOYEE,
+  UserRole.DEPT_APPROVER,
+  UserRole.FINANCE,
+  UserRole.ADMIN,
+  UserRole.AUDITOR,
+]);
+
+function assertKnownRole(role: unknown): void {
+  if (typeof role !== 'string' || !KNOWN_ROLES.has(role)) {
+    throw new AppError(400, 'INVALID_ROLE', '无效的角色类型');
   }
-  return value;
+}
+
+function readApproverDepartmentIds(body: any): string[] | undefined {
+  const raw = body?.approverDepartmentIds;
+  if (raw === undefined) return undefined;
+  if (!Array.isArray(raw)) {
+    throw new AppError(400, 'INVALID_PARAMS', '审批部门格式无效');
+  }
+  return [
+    ...new Set(
+      raw
+        .filter((id: unknown) => typeof id === 'string' && id.trim())
+        .map((id: string) => id.trim())
+    ),
+  ];
+}
+
+function assertAssignableApproverRole(role: string): void {
+  if (!ASSIGNABLE_APPROVER_ROLES.has(role)) {
+    throw new AppError(
+      400,
+      'ROLE_NOT_ASSIGNABLE',
+      '只有部门审批人或管理员可以担任部门审批人'
+    );
+  }
+}
+
+function mapApproverConflict(error: unknown): void {
+  if (error instanceof ApproverConflictError) {
+    throw new AppError(
+      409,
+      'APPROVER_ALREADY_ASSIGNED',
+      `部门已被其他审批人占用：${error.departmentIds.join(', ')}`
+    );
+  }
 }
 
 router.get(
   '/audit-events',
   asyncWrap(async (req, res) => {
-    const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 200);
-    const offset = Math.max(Number(req.query.offset) || 0, 0);
-    const stringParam = (value: unknown): string | undefined =>
-      typeof value === 'string' && value !== '' ? value : undefined;
-
-    const { items, total } = await getAuditRepo().query({
-      source: stringParam(req.query.source),
-      action: stringParam(req.query.action),
-      actorId: stringParam(req.query.actorId),
-      entityType: stringParam(req.query.entityType),
-      entityId: stringParam(req.query.entityId),
-      outcome: stringParam(req.query.outcome),
-      from: parseAuditDate(req.query.from, 'from'),
-      to: parseAuditDate(req.query.to, 'to'),
-      limit,
-      offset,
-    });
-
-    res.json({ items, total, limit, offset });
+    res.json(await queryAuditEvents(req));
   })
 );
 
@@ -145,13 +214,13 @@ router.get(
     const include = req.query.include as string | undefined;
     if (include === 'deleted') {
       const { rows } = await pool.query(
-        `SELECT ${USER_COLUMNS} FROM users WHERE status = 'deleted' ORDER BY name`
+        `SELECT ${USER_COLUMNS} ${USER_FROM} WHERE u.status = 'deleted' ORDER BY u.name`
       );
       res.json(rows.map(mapUserRow));
       return;
     }
     const { rows } = await pool.query(
-      `SELECT ${USER_COLUMNS} FROM users WHERE status != 'deleted' ORDER BY name`
+      `SELECT ${USER_COLUMNS} ${USER_FROM} WHERE u.status != 'deleted' ORDER BY u.name`
     );
     res.json(rows.map(mapUserRow));
   })
@@ -160,11 +229,13 @@ router.get(
 router.post(
   '/users',
   asyncWrap(async (req, res) => {
-    const { name, phone, email, department, role, password } = req.body;
+    const { name, phone, email, role, password } = req.body;
 
-    if (!name || !phone || !department || !role) {
+    if (!name || !phone || !role) {
       throw new AppError(400, 'INVALID_PARAMS', '名称、手机号、部门、角色不能为空');
     }
+
+    assertKnownRole(role);
 
     if (!password) {
       throw new AppError(400, 'INVALID_PARAMS', '密码不能为空');
@@ -175,23 +246,46 @@ router.post(
       throw new AppError(400, 'INVALID_PARAMS', invalidPassword);
     }
 
+    const department = await resolveDepartment(req.body);
+
     const existing = await userRepo.findByPhone(phone);
     if (existing) {
       throw new AppError(400, 'INVALID_PARAMS', '手机号已存在');
     }
 
     const passwordHash = await hashPassword(password);
+    const approverDepartmentIds = readApproverDepartmentIds(req.body);
+    if (approverDepartmentIds && approverDepartmentIds.length > 0) {
+      assertAssignableApproverRole(role);
+    }
 
     const { rows } = await pool.query(
-      `INSERT INTO users (name, phone, email, department, role, password_hash, status)
+      `INSERT INTO users (name, phone, email, department_id, role, password_hash, status)
        VALUES ($1, $2, $3, $4, $5, $6, 'active')
-       RETURNING ${USER_COLUMNS}`,
-      [name, phone, email || null, department, role, passwordHash]
+       RETURNING id, name, phone, email, department_id, role, parent_id, status,
+         deleted_at, created_at, updated_at`,
+      [name, phone, email || null, department.id, role, passwordHash]
     );
 
-    const created = mapUserRow(rows[0]);
+    const created = mapUserRow({ ...rows[0], department: department.name });
+
+    if (approverDepartmentIds && approverDepartmentIds.length > 0) {
+      try {
+        await approverRepo.replaceForUser(
+          created.id,
+          approverDepartmentIds,
+          req.user!.userId
+        );
+      } catch (error) {
+        await pool.query('DELETE FROM users WHERE id = $1', [created.id]).catch(() => {});
+        mapApproverConflict(error);
+        throw error;
+      }
+    }
+
+    const approverDepartments = await approverRepo.findDepartmentsForUser(created.id);
     void sendNotificationSafe(created.id, welcomeMessage({ name: created.name }));
-    res.status(201).json(created);
+    res.status(201).json({ ...created, approverDepartments });
   })
 );
 
@@ -208,6 +302,7 @@ router.get(
       dept_approver: 0,
       finance: 0,
       admin: 0,
+      auditor: 0,
     };
     for (const row of rows) {
       if (result.hasOwnProperty(row.role)) {
@@ -225,7 +320,8 @@ router.get(
     if (!user) {
       throw new AppError(404, 'NOT_FOUND', '用户不存在');
     }
-    res.json(user);
+    const approverDepartments = await approverRepo.findDepartmentsForUser(req.params.id);
+    res.json({ ...user, approverDepartments });
   })
 );
 
@@ -233,7 +329,13 @@ router.put(
   '/users/:id',
   asyncWrap(async (req, res) => {
     const { id } = req.params;
-    const { name, phone, email, department, role, status, password } = req.body;
+    const { name, phone, email, role, status, password } = req.body;
+    const departmentChanged =
+      req.body.departmentId !== undefined || req.body.department !== undefined;
+
+    if (role !== undefined) {
+      assertKnownRole(role);
+    }
 
     const user = await userRepo.findById(id);
     if (!user) {
@@ -251,7 +353,11 @@ router.put(
     if (name !== undefined) { fields.push(`name = $${idx++}`); values.push(name); }
     if (phone !== undefined) { fields.push(`phone = $${idx++}`); values.push(phone); }
     if (email !== undefined) { fields.push(`email = $${idx++}`); values.push(email); }
-    if (department !== undefined) { fields.push(`department = $${idx++}`); values.push(department); }
+    if (departmentChanged) {
+      const department = await resolveDepartment(req.body);
+      fields.push(`department_id = $${idx++}`);
+      values.push(department.id);
+    }
     if (role !== undefined) { fields.push(`role = $${idx++}`); values.push(role); }
     if (status !== undefined) { fields.push(`status = $${idx++}`); values.push(status); }
 
@@ -265,25 +371,52 @@ router.put(
       values.push(passwordHash);
     }
 
-    if (fields.length === 0) {
-      res.json(user);
-      return;
+    const approverDepartmentIds = readApproverDepartmentIds(req.body);
+    const effectiveRole = (role ?? user.role) as string;
+
+    let updated = user;
+    if (fields.length > 0) {
+      fields.push('updated_at = NOW()');
+      values.push(id);
+
+      const { rows } = await pool.query(
+        `UPDATE users SET ${fields.join(', ')} WHERE id = $${idx} RETURNING id`,
+        values
+      );
+
+      const reloaded = await userRepo.findById(rows[0].id);
+      if (!reloaded) {
+        throw new AppError(404, 'NOT_FOUND', '用户不存在');
+      }
+      updated = reloaded;
     }
 
-    fields.push('updated_at = NOW()');
-    values.push(id);
+    if (approverDepartmentIds !== undefined) {
+      if (approverDepartmentIds.length > 0) {
+        assertAssignableApproverRole(effectiveRole);
+      }
+      try {
+        await approverRepo.replaceForUser(id, approverDepartmentIds, req.user!.userId);
+      } catch (error) {
+        mapApproverConflict(error);
+        throw error;
+      }
+    } else if (role !== undefined && !ASSIGNABLE_APPROVER_ROLES.has(role)) {
+      // A user who is no longer an approver/admin must not keep assignments.
+      await approverRepo.replaceForUser(id, [], req.user!.userId);
+    }
 
-    const { rows } = await pool.query(
-      `UPDATE users SET ${fields.join(', ')} WHERE id = $${idx} RETURNING ${USER_COLUMNS}`,
-      values
-    );
-
-    res.json(mapUserRow(rows[0]));
+    const approverDepartments = await approverRepo.findDepartmentsForUser(id);
+    res.json({ ...updated, approverDepartments });
 
     // async: sync name/department change to ontology
-    if (name !== undefined || department !== undefined) {
-      const updated = rows[0];
-      syncUserToOntology({ id: updated.id, name: updated.name, phone: updated.phone, department: updated.department }).catch(() => {});
+    if (name !== undefined || departmentChanged) {
+      syncUserToOntology({
+        id: updated.id,
+        name: updated.name,
+        phone: updated.phone,
+        department: updated.department,
+      }).catch(() => {});
     }
   })
 );
@@ -448,35 +581,118 @@ router.delete(
 
 // ========== 部门管理 ==========
 
+function readDepartmentName(body: any): string {
+  const name = body?.name;
+  if (!name || typeof name !== 'string' || name.trim().length === 0) {
+    throw new AppError(400, 'INVALID_PARAMS', '部门名称不能为空');
+  }
+  const trimmed = name.trim();
+  if (trimmed.length > 100) {
+    throw new AppError(400, 'INVALID_PARAMS', '部门名称不能超过 100 个字符');
+  }
+  return trimmed;
+}
+
+function mapDepartmentError(error: unknown, action: 'create' | 'rename'): never {
+  if ((error as any)?.code === '23505') {
+    throw new AppError(409, 'DEPARTMENT_EXISTS', '部门名称已存在');
+  }
+  if (action === 'rename' && (error as any)?.message?.includes('protected department')) {
+    throw new AppError(409, 'DEPARTMENT_PROTECTED', '系统保留部门不可修改');
+  }
+  throw error;
+}
+
 router.get(
   '/departments',
   asyncWrap(async (_req, res) => {
-    const { rows } = await pool.query(
-      'SELECT department as name, COUNT(*)::int as user_count FROM users WHERE department IS NOT NULL GROUP BY department ORDER BY department'
-    );
-    res.json(rows);
+    res.json(await departmentRepo.list());
+  })
+);
+
+router.get(
+  '/departments/approvers',
+  asyncWrap(async (_req, res) => {
+    res.json(await approverRepo.listAssignments());
   })
 );
 
 router.post(
   '/departments',
   asyncWrap(async (req, res) => {
-    const { name } = req.body;
-
-    if (!name || typeof name !== 'string' || name.trim().length === 0) {
-      throw new AppError(400, 'INVALID_PARAMS', '部门名称不能为空');
+    const name = readDepartmentName(req.body);
+    try {
+      const created = await departmentRepo.create(name);
+      void syncDepartmentChange({ action: 'create', name: created.name });
+      res.status(201).json(created);
+    } catch (error) {
+      mapDepartmentError(error, 'create');
     }
+  })
+);
 
-    const trimmed = name.trim();
-    const { rows } = await pool.query(
-      'SELECT COUNT(*)::int as count FROM users WHERE department = $1',
-      [trimmed]
-    );
-    if (rows[0].count > 0) {
-      throw new AppError(400, 'INVALID_PARAMS', '部门名称已存在');
+router.patch(
+  '/departments/:id',
+  asyncWrap(async (req, res) => {
+    const name = readDepartmentName(req.body);
+    const existing = await departmentRepo.findById(req.params.id);
+    if (!existing) {
+      throw new AppError(404, 'NOT_FOUND', '部门不存在');
     }
+    if (existing.isProtected) {
+      throw new AppError(409, 'DEPARTMENT_PROTECTED', '系统保留部门不可修改');
+    }
+    try {
+      const renamed = await departmentRepo.rename(req.params.id, name);
+      if (!renamed) {
+        throw new AppError(404, 'NOT_FOUND', '部门不存在');
+      }
 
-    res.status(201).json({ name: trimmed });
+      const { rows: affectedUsers } = await pool.query(
+        `SELECT u.id, u.name, u.role, u.status, u.deleted_at, d.name AS department
+           FROM users u
+           JOIN departments d ON d.id = u.department_id
+          WHERE u.department_id = $1
+          ORDER BY u.id`,
+        [req.params.id]
+      );
+      void syncDepartmentChange({
+        action: 'rename',
+        name: renamed.name,
+        previousName: existing.name,
+        users: affectedUsers,
+      });
+
+      res.json({ ...renamed, affectedUsers: affectedUsers.length });
+    } catch (error) {
+      mapDepartmentError(error, 'rename');
+    }
+  })
+);
+
+router.delete(
+  '/departments/:id',
+  asyncWrap(async (req, res) => {
+    const existing = await departmentRepo.findById(req.params.id);
+    if (!existing) {
+      throw new AppError(404, 'NOT_FOUND', '部门不存在');
+    }
+    if (existing.isProtected) {
+      throw new AppError(409, 'DEPARTMENT_PROTECTED', '系统保留部门不可删除');
+    }
+    if (existing.userCount > 0) {
+      throw new AppError(409, 'DEPARTMENT_IN_USE', '部门下仍有用户，无法删除');
+    }
+    try {
+      await departmentRepo.delete(req.params.id);
+      void syncDepartmentChange({ action: 'delete', name: existing.name });
+      res.json({ message: '部门已删除' });
+    } catch (error) {
+      if ((error as any)?.code === '23503') {
+        throw new AppError(409, 'DEPARTMENT_IN_USE', '部门仍被引用，无法删除');
+      }
+      throw error;
+    }
   })
 );
 
@@ -511,18 +727,20 @@ router.post(
   enforceRateLimit,
   asyncWrap(async (req, res) => {
     const saved = loadAiConfig();
+    const engine = req.body?.engine === 'vision' ? 'vision' : 'fill';
+    const savedEngine = engine === 'vision' ? saved.visionEngine : saved.fillEngine;
     const endpoint = String(req.body?.endpoint || '');
     if (!endpoint) throw new AppError(400, 'INVALID_PARAMS', '请填写 API 地址');
     const apiKey = resolveSecretForEndpoint(
       endpoint,
       req.body?.apiKey,
-      saved.fillEngine.endpoint,
-      saved.fillEngine.apiKey,
+      savedEngine.endpoint,
+      savedEngine.apiKey,
     );
     try {
       const result = await fetchModelList({ endpoint, apiKey });
       const key = normalizeServiceBase(endpoint);
-      const catalog = mergeCatalog(saved.fillEngine.catalogs[key], result.models, result.source);
+      const catalog = mergeCatalog(savedEngine.catalogs[key], result.models, result.source);
       res.json({ ...result, catalog });
     } catch (error: any) {
       const info = classifyEngineError(error, { status: error?.status });
@@ -554,13 +772,15 @@ router.post(
   enforceRateLimit,
   asyncWrap(async (req, res) => {
     const saved = loadAiConfig();
+    const engine = req.body?.engine === 'vision' ? 'vision' : 'fill';
+    const savedEngine = engine === 'vision' ? saved.visionEngine : saved.fillEngine;
     const endpoint = String(req.body?.endpoint || '');
     if (!endpoint) throw new AppError(400, 'INVALID_PARAMS', '请填写 API 地址');
     const apiKey = resolveSecretForEndpoint(
       endpoint,
       req.body?.apiKey,
-      saved.fillEngine.endpoint,
-      saved.fillEngine.apiKey,
+      savedEngine.endpoint,
+      savedEngine.apiKey,
     );
     const result = await testConnection({
       endpoint,
@@ -628,6 +848,75 @@ router.post(
       addTestHistory(newHistoryEntry({
         type: 'fill',
         endpoint: config.fillEngine.endpoint,
+        success: false,
+        elapsedMs,
+        error: info,
+      }));
+      res.json({ success: false, message: info.message, elapsedMs, error: info });
+    }
+  }),
+);
+
+router.post(
+  '/ai-test/vision',
+  enforceRateLimit,
+  asyncWrap(async (req, res) => {
+    const saved = loadAiConfig();
+    const endpoint = normalizeServiceBase(String(req.body?.endpoint || saved.visionEngine.endpoint));
+    const apiKey = resolveSecretForEndpoint(
+      endpoint,
+      req.body?.apiKey,
+      saved.visionEngine.endpoint,
+      saved.visionEngine.apiKey,
+    );
+    const config: AiConfig = {
+      ...saved,
+      visionEngine: {
+        ...saved.visionEngine,
+        endpoint,
+        apiKey,
+        model: String(req.body?.model || saved.visionEngine.model),
+      },
+    };
+
+    const start = Date.now();
+    try {
+      const issue = visionEngineIssue(config);
+      if (issue === 'disabled') {
+        throw new Error('截图识别视觉模型未启用，请勾选「启用」后重试');
+      }
+      if (issue === 'missing_endpoint') {
+        throw new Error('请先填写截图识别视觉模型的 API 地址');
+      }
+      if (issue === 'missing_model') {
+        throw new Error('请先选择截图识别视觉模型');
+      }
+      if (!existsSync(SAMPLE_VISION_PATH)) {
+        throw new AppError(400, 'SAMPLE_MISSING', '内置截图样例不存在');
+      }
+      const image = readFileSync(SAMPLE_VISION_PATH).toString('base64');
+      const engine = getSmartFillVisionEngine(config);
+      if (!engine) throw new Error('截图识别视觉模型未配置完整');
+      const items = await engine.parseFromImage(image);
+      const success = items.length > 0;
+      const message = success
+        ? `视觉模型识别成功，解析到 ${items.length} 条费用`
+        : '模型响应但未解析到结构化数据';
+      const elapsedMs = Date.now() - start;
+      addTestHistory(newHistoryEntry({
+        type: 'fill',
+        endpoint,
+        success,
+        elapsedMs,
+        fields: { itemCount: items.length },
+      }));
+      res.json({ success, message, elapsedMs, items });
+    } catch (error: any) {
+      const info = classifyEngineError(error);
+      const elapsedMs = Date.now() - start;
+      addTestHistory(newHistoryEntry({
+        type: 'fill',
+        endpoint,
         success: false,
         elapsedMs,
         error: info,
@@ -855,6 +1144,8 @@ function mapUserRow(row: any) {
     phone: row.phone,
     email: row.email ?? undefined,
     department: row.department,
+    departmentId: row.department_id ?? undefined,
+    approverDepartments: row.approver_departments ?? [],
     role: row.role,
     parentId: row.parent_id ?? undefined,
     status: row.status,
@@ -988,6 +1279,157 @@ router.delete('/reasoning-rules/:id', asyncWrap(async (req, res) => {
   await new PgReasoningRuleRepo().delete(req.params.id);
   res.json({ message: '已删除' });
 }));
+
+// ========== MCP API Key 管理 ==========
+
+const MCP_KEY_SELECT = `SELECT k.id, k.name, k.user_id, u.name AS user_name, u.role AS user_role,
+       k.is_active, k.expires_at, k.last_used_at, k.revoked_at, k.created_at
+  FROM mcp_api_keys k
+  JOIN users u ON u.id = k.user_id`;
+
+function mapMcpKeyRow(row: any) {
+  const expired = row.expires_at ? new Date(row.expires_at).getTime() <= Date.now() : false;
+  const revoked = !row.is_active || !!row.revoked_at;
+  return {
+    id: row.id,
+    name: row.name,
+    userId: row.user_id,
+    userName: row.user_name,
+    userRole: row.user_role,
+    status: revoked ? 'revoked' : expired ? 'expired' : 'active',
+    isActive: row.is_active,
+    expiresAt: row.expires_at,
+    lastUsedAt: row.last_used_at,
+    revokedAt: row.revoked_at,
+    createdAt: row.created_at,
+  };
+}
+
+function parseOptionalIso(value: unknown, label: string): string | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null || value === '') return null;
+  if (typeof value !== 'string' || Number.isNaN(Date.parse(value))) {
+    throw new AppError(400, 'INVALID_PARAMS', `${label} 时间格式无效`);
+  }
+  return new Date(value).toISOString();
+}
+
+async function loadActiveUser(userId: string) {
+  const { rows } = await pool.query('SELECT id, name, role, status FROM users WHERE id = $1', [userId]);
+  const user = rows[0];
+  if (!user) throw new AppError(404, 'NOT_FOUND', '用户不存在');
+  if (user.status !== 'active') throw new AppError(400, 'INVALID_PARAMS', '用户未启用，不能签发密钥');
+  return user;
+}
+
+router.get(
+  '/mcp-keys',
+  asyncWrap(async (_req, res) => {
+    const { rows } = await pool.query(`${MCP_KEY_SELECT} ORDER BY k.created_at DESC`);
+    res.json(rows.map(mapMcpKeyRow));
+  })
+);
+
+router.post(
+  '/mcp-keys',
+  asyncWrap(async (req, res) => {
+    const userId = req.body?.userId;
+    if (!userId || typeof userId !== 'string') {
+      throw new AppError(400, 'INVALID_PARAMS', '请选择绑定用户');
+    }
+    const name =
+      typeof req.body?.name === 'string' && req.body.name.trim() ? req.body.name.trim() : 'MCP Key';
+    const expiresAt = parseOptionalIso(req.body?.expiresAt, '过期时间') ?? null;
+    const user = await loadActiveUser(userId);
+    const plaintext = generateMcpApiKey();
+    const { rows } = await pool.query(
+      `INSERT INTO mcp_api_keys (key_hash, user_id, role, name, expires_at, is_active)
+       VALUES ($1, $2, $3, $4, $5, true)
+       RETURNING id, name, user_id, is_active, expires_at, last_used_at, revoked_at, created_at`,
+      [hashMcpApiKey(plaintext), user.id, user.role, name, expiresAt]
+    );
+    res.status(201).json({
+      ...mapMcpKeyRow({ ...rows[0], user_name: user.name, user_role: user.role }),
+      key: plaintext,
+    });
+  })
+);
+
+router.post(
+  '/mcp-keys/:id/revoke',
+  asyncWrap(async (req, res) => {
+    const { rows } = await pool.query(
+      `UPDATE mcp_api_keys SET is_active = false, revoked_at = NOW()
+        WHERE id = $1 RETURNING id`,
+      [req.params.id]
+    );
+    if (rows.length === 0) throw new AppError(404, 'NOT_FOUND', '密钥不存在');
+    res.json({ message: '已吊销' });
+  })
+);
+
+router.post(
+  '/mcp-keys/:id/rotate',
+  asyncWrap(async (req, res) => {
+    const { rows } = await pool.query(
+      'SELECT id, user_id, name, expires_at FROM mcp_api_keys WHERE id = $1',
+      [req.params.id]
+    );
+    const existing = rows[0];
+    if (!existing) throw new AppError(404, 'NOT_FOUND', '密钥不存在');
+    const user = await loadActiveUser(existing.user_id);
+    const plaintext = generateMcpApiKey();
+
+    const created = await withTransaction(pool, async (client) => {
+      await client.query(
+        'UPDATE mcp_api_keys SET is_active = false, revoked_at = NOW() WHERE id = $1',
+        [existing.id]
+      );
+      const result = await client.query(
+        `INSERT INTO mcp_api_keys (key_hash, user_id, role, name, expires_at, is_active)
+         VALUES ($1, $2, $3, $4, $5, true)
+         RETURNING id, name, user_id, is_active, expires_at, last_used_at, revoked_at, created_at`,
+        [hashMcpApiKey(plaintext), user.id, user.role, existing.name || 'MCP Key', existing.expires_at ?? null]
+      );
+      return result.rows[0];
+    });
+
+    res.json({
+      ...mapMcpKeyRow({ ...created, user_name: user.name, user_role: user.role }),
+      key: plaintext,
+    });
+  })
+);
+
+router.patch(
+  '/mcp-keys/:id',
+  asyncWrap(async (req, res) => {
+    const fields: string[] = [];
+    const values: any[] = [];
+    let idx = 1;
+    if (req.body?.name !== undefined) {
+      if (typeof req.body.name !== 'string' || !req.body.name.trim()) {
+        throw new AppError(400, 'INVALID_PARAMS', '名称不能为空');
+      }
+      fields.push(`name = $${idx++}`);
+      values.push(req.body.name.trim());
+    }
+    const expiresAt = parseOptionalIso(req.body?.expiresAt, '过期时间');
+    if (expiresAt !== undefined) {
+      fields.push(`expires_at = $${idx++}`);
+      values.push(expiresAt);
+    }
+    if (fields.length === 0) throw new AppError(400, 'INVALID_PARAMS', '无可修改的字段');
+    values.push(req.params.id);
+    const { rows } = await pool.query(
+      `UPDATE mcp_api_keys SET ${fields.join(', ')} WHERE id = $${idx} RETURNING id`,
+      values
+    );
+    if (rows.length === 0) throw new AppError(404, 'NOT_FOUND', '密钥不存在');
+    const detail = await pool.query(`${MCP_KEY_SELECT} WHERE k.id = $1`, [req.params.id]);
+    res.json(mapMcpKeyRow(detail.rows[0]));
+  })
+);
 
 async function syncUserToOntology(user: { id: string; name: string; phone: string; department: string }) {
   try {

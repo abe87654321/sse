@@ -73,6 +73,7 @@
             <th>邮箱</th>
             <th>部门</th>
             <th>角色</th>
+            <th>审批部门</th>
             <th>状态</th>
             <th>操作</th>
           </tr>
@@ -92,6 +93,9 @@
               >
                 <option v-for="r in roleOptions" :key="r.value" :value="r.value">{{ r.label }}</option>
               </select>
+            </td>
+            <td class="text-secondary">
+              {{ (u.approverDepartments || []).map(d => d.name).join('、') || '-' }}
             </td>
             <td>
               <template v-if="u.status === 'deleted'">
@@ -125,7 +129,7 @@
               </td>
           </tr>
           <tr v-if="filteredUsers.length === 0">
-            <td colspan="7">
+            <td colspan="8">
               <div class="empty-state">
                 <div class="empty-state-icon">👥</div>
                 <div class="empty-state-text">{{ users.length === 0 ? '暂无用户数据' : '无匹配结果' }}</div>
@@ -199,10 +203,16 @@
 
             <div class="field">
               <label for="user-department">部门</label>
-              <select id="user-department" v-model="form.department">
+              <select id="user-department" v-model="form.departmentId">
                 <option value="">请选择部门</option>
-                <option v-for="d in departments" :key="d" :value="d">{{ d }}</option>
+                <option v-for="d in departments" :key="d.id" :value="d.id">{{ d.name }}</option>
               </select>
+              <span v-if="formErrors.department" class="error">{{ formErrors.department }}</span>
+              <p class="field-hint">
+                没有需要的部门？请先到
+                <RouterLink to="/admin/departments">部门管理</RouterLink>
+                新增。
+              </p>
             </div>
 
             <div class="field">
@@ -212,6 +222,30 @@
                 <option v-for="r in roleOptions" :key="r.value" :value="r.value">{{ r.label }}</option>
               </select>
               <span v-if="formErrors.role" class="error">{{ formErrors.role }}</span>
+            </div>
+
+            <div class="field">
+              <label>兼任审批部门</label>
+              <p v-if="!isAssignableApproverRole(form.role)" class="field-hint">
+                仅“部门审批人”或“管理员”可兼任审批部门。
+              </p>
+              <div v-else class="cat-list approver-dept-list">
+                <label v-for="d in departments" :key="d.id" class="cat-item">
+                  <input
+                    type="checkbox"
+                    :value="d.id"
+                    v-model="form.approverDepartmentIds"
+                    :disabled="!!approverOwnerByDepartment[d.id] && approverOwnerByDepartment[d.id].id !== editingId"
+                  />
+                  <span>
+                    {{ d.name }}
+                    <em v-if="approverOwnerByDepartment[d.id] && approverOwnerByDepartment[d.id].id !== editingId">
+                      （已由 {{ approverOwnerByDepartment[d.id].name }} 审批）
+                    </em>
+                  </span>
+                </label>
+              </div>
+              <p class="field-hint">同一部门只能有一名审批人；被指派部门会同时获得该部门的数据查看范围。</p>
             </div>
 
             <div class="field">
@@ -253,15 +287,24 @@ const roleOptions = [
   { value: 'admin', label: '管理员' },
   { value: 'dept_approver', label: '部门审批人' },
   { value: 'finance', label: '财务' },
+  { value: 'auditor', label: '审计员' },
   { value: 'employee', label: '员工' }
 ]
 const roleWhitelist = roleOptions.map(r => r.value)
 
-const departments = ['技术部', '产品部', '市场部', '销售部', '财务部', '人事部', '行政部']
+interface DepartmentOption {
+  id: string
+  name: string
+}
+const departments = ref<DepartmentOption[]>([])
 
 const roleLabel = (r: string) => {
   const found = roleOptions.find(o => o.value === r)
   return found ? found.label : r
+}
+
+function isAssignableApproverRole(role: string) {
+  return role === 'dept_approver' || role === 'admin'
 }
 
 const users = ref<any[]>([])
@@ -277,14 +320,32 @@ const disabledCount = ref(0)
 const deletedCount = ref(0)
 const allUsers = ref<any[]>([])
 
+const approverOwnerByDepartment = computed<Record<string, { id: string; name: string }>>(() => {
+  const map: Record<string, { id: string; name: string }> = {}
+  for (const u of allUsers.value) {
+    for (const d of u.approverDepartments || []) {
+      map[d.id] = { id: u.id, name: u.name }
+    }
+  }
+  return map
+})
+
 const showModal = ref(false)
 const isEditing = ref(false)
 const editingId = ref<string | null>(null)
 const submitting = ref(false)
 const nameInputRef = ref<HTMLInputElement | null>(null)
 
-const form = reactive({ name: '', phone: '', email: '', department: '', role: '', password: '' })
-const formErrors = reactive({ name: '', phone: '', role: '', password: '' })
+const form = reactive({
+  name: '',
+  phone: '',
+  email: '',
+  departmentId: '',
+  role: '',
+  password: '',
+  approverDepartmentIds: [] as string[],
+})
+const formErrors = reactive({ name: '', phone: '', department: '', role: '', password: '' })
 
 const filteredUsers = computed(() => {
   let list = users.value
@@ -301,7 +362,17 @@ const filteredUsers = computed(() => {
 onMounted(() => {
   fetchStats()
   fetchUsers()
+  fetchDepartments()
 })
+
+async function fetchDepartments() {
+  try {
+    const { data } = await api.get('/admin/departments')
+    departments.value = Array.isArray(data) ? data : []
+  } catch {
+    departments.value = []
+  }
+}
 
 async function fetchStats() {
   try {
@@ -340,6 +411,7 @@ function validateForm() {
   let valid = true
   formErrors.name = ''
   formErrors.phone = ''
+  formErrors.department = ''
   formErrors.role = ''
   formErrors.password = ''
 
@@ -353,6 +425,11 @@ function validateForm() {
     valid = false
   } else if (!/^1\d{10}$/.test(form.phone)) {
     formErrors.phone = '手机号格式不正确（11位数字，以1开头）'
+    valid = false
+  }
+
+  if (!form.departmentId) {
+    formErrors.department = '请选择部门'
     valid = false
   }
 
@@ -386,9 +463,10 @@ function openCreateModal() {
   form.name = ''
   form.phone = ''
   form.email = ''
-  form.department = ''
+  form.departmentId = ''
   form.role = ''
   form.password = ''
+  form.approverDepartmentIds = []
   formErrors.name = ''
   formErrors.phone = ''
   formErrors.role = ''
@@ -403,9 +481,13 @@ function openEditModal(u: any) {
   form.name = u.name || ''
   form.phone = u.phone || ''
   form.email = u.email || ''
-  form.department = u.department || ''
+  form.departmentId =
+    u.departmentId ||
+    departments.value.find((d) => d.name === u.department)?.id ||
+    ''
   form.role = u.role || ''
   form.password = ''
+  form.approverDepartmentIds = (u.approverDepartments || []).map((d: any) => d.id)
   formErrors.name = ''
   formErrors.phone = ''
   formErrors.role = ''
@@ -425,12 +507,15 @@ async function submitForm() {
 
   submitting.value = true
   try {
-    const payload: Record<string, string> = {
+    const payload: Record<string, any> = {
       name: form.name,
       phone: form.phone,
       email: form.email,
-      department: form.department,
-      role: form.role
+      departmentId: form.departmentId,
+      role: form.role,
+      approverDepartmentIds: isAssignableApproverRole(form.role)
+        ? form.approverDepartmentIds
+        : [],
     }
     if (form.password) {
       payload.password = form.password
@@ -829,5 +914,21 @@ function formatDate(d?: string) {
   background: var(--bg-hover);
   color: var(--text-muted);
   font-size: 0.8rem;
+}
+.approver-dept-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+}
+.approver-dept-list .cat-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.85rem;
+  color: var(--text-primary);
+}
+.approver-dept-list em {
+  color: var(--text-muted);
+  font-style: normal;
 }
 </style>

@@ -31,6 +31,19 @@ export interface FillEngineConfig {
   catalogs: Record<string, ModelCatalog>;
 }
 
+/**
+ * Vision model used only for screenshot recognition (AI 智能填单 → 截图识别).
+ * Kept separate from the text fill engine so a text-only model can never be
+ * silently used for images. Configured in system management.
+ */
+export interface VisionEngineConfig {
+  endpoint: string;
+  apiKey: string;
+  model: string;
+  enabled: boolean;
+  catalogs: Record<string, ModelCatalog>;
+}
+
 export interface OcrEngineConfig {
   provider: OcrProvider;
   mineruEndpoint: string;
@@ -46,11 +59,20 @@ export interface OcrEngineConfig {
 
 export interface AiConfig {
   fillEngine: FillEngineConfig;
+  visionEngine: VisionEngineConfig;
   ocrEngine: OcrEngineConfig;
 }
 
 export interface AiConfigPatch {
   fillEngine?: {
+    endpoint?: string;
+    apiKey?: string;
+    model?: string;
+    enabled?: boolean;
+    catalog?: ModelCatalog;
+    clearApiKey?: boolean;
+  };
+  visionEngine?: {
     endpoint?: string;
     apiKey?: string;
     model?: string;
@@ -82,6 +104,14 @@ export interface PublicAiConfig {
     enabled: boolean;
     catalogs: Record<string, ModelCatalog>;
   };
+  visionEngine: {
+    endpoint: string;
+    apiKey: '';
+    apiKeySet: boolean;
+    model: string;
+    enabled: boolean;
+    catalogs: Record<string, ModelCatalog>;
+  };
   ocrEngine: Omit<OcrEngineConfig, 'mineruToken' | 'visionApiKey' | 'mineruTokenCleared'> & {
     mineruToken: '';
     mineruTokenSet: boolean;
@@ -103,6 +133,13 @@ export function createDefaultAiConfig(env: NodeJS.ProcessEnv = process.env): AiC
       apiKey: '',
       model: env.AI_MODEL || 'llama3.1:8b',
       enabled: true,
+      catalogs: {},
+    },
+    visionEngine: {
+      endpoint: '',
+      apiKey: '',
+      model: '',
+      enabled: false,
       catalogs: {},
     },
     ocrEngine: {
@@ -176,9 +213,26 @@ function ensureActiveModelSelected(config: AiConfig): void {
   if (entry) entry.selected = true;
 }
 
+function ensureVisionModelSelected(config: AiConfig): void {
+  const key = normalizeServiceBase(config.visionEngine.endpoint);
+  const catalog = config.visionEngine.catalogs[key];
+  if (!catalog || !config.visionEngine.model) return;
+  const entry = (catalog.models || []).find(model => model.id === config.visionEngine.model);
+  if (entry) entry.selected = true;
+}
+
+function resolveVisionModel(config: AiConfig): void {
+  const key = normalizeServiceBase(config.visionEngine.endpoint);
+  const catalog = key ? config.visionEngine.catalogs[key] : undefined;
+  if (catalog) {
+    config.visionEngine.model = resolveActiveModel(catalog, config.visionEngine.model);
+  }
+}
+
 export function normalizeAiConfig(saved: any, env: NodeJS.ProcessEnv = process.env): AiConfig {
   const defaults = createDefaultAiConfig(env);
   const fill = saved?.fillEngine || {};
+  const vision = saved?.visionEngine || {};
   const ocr = saved?.ocrEngine || {};
   const savedMineruToken = typeof ocr.mineruToken === 'string' ? ocr.mineruToken.trim() : '';
   const envMineruToken = defaults.ocrEngine.mineruToken.trim();
@@ -199,6 +253,13 @@ export function normalizeAiConfig(saved: any, env: NodeJS.ProcessEnv = process.e
       enabled: fill.enabled !== false,
       catalogs: normalizeCatalogs(fill.catalogs),
     },
+    visionEngine: {
+      endpoint: normalizeServiceBase(vision.endpoint || defaults.visionEngine.endpoint),
+      apiKey: typeof vision.apiKey === 'string' ? vision.apiKey : defaults.visionEngine.apiKey,
+      model: typeof vision.model === 'string' ? vision.model : defaults.visionEngine.model,
+      enabled: vision.enabled === true,
+      catalogs: normalizeCatalogs(vision.catalogs),
+    },
     ocrEngine: {
       provider: isOcrProvider(ocr.provider) ? ocr.provider : 'mineru',
       mineruEndpoint: normalizeServiceBase(ocr.mineruEndpoint || defaults.ocrEngine.mineruEndpoint),
@@ -218,6 +279,8 @@ export function normalizeAiConfig(saved: any, env: NodeJS.ProcessEnv = process.e
   if (catalog) {
     config.fillEngine.model = resolveActiveModel(catalog, config.fillEngine.model);
   }
+  ensureVisionModelSelected(config);
+  resolveVisionModel(config);
   return config;
 }
 
@@ -251,6 +314,33 @@ export function applyAiConfigPatch(
       const key = normalizeServiceBase(next.fillEngine.endpoint);
       const catalog = normalizeCatalog(fill.catalog);
       if (key && catalog) next.fillEngine.catalogs[key] = catalog;
+    }
+  }
+
+  const vision = patch.visionEngine;
+  if (vision) {
+    const previousVisionEndpoint = normalizeServiceBase(next.visionEngine.endpoint);
+    if (typeof vision.endpoint === 'string') {
+      next.visionEngine.endpoint = normalizeServiceBase(vision.endpoint);
+    }
+    if (typeof vision.model === 'string') next.visionEngine.model = vision.model;
+    if (typeof vision.enabled === 'boolean') next.visionEngine.enabled = vision.enabled;
+
+    const endpointChanged =
+      normalizeServiceBase(next.visionEngine.endpoint) !== previousVisionEndpoint;
+    if (vision.clearApiKey) {
+      next.visionEngine.apiKey = '';
+    } else {
+      if (endpointChanged) next.visionEngine.apiKey = '';
+      if (typeof vision.apiKey === 'string' && vision.apiKey.trim()) {
+        next.visionEngine.apiKey = vision.apiKey.trim();
+      }
+    }
+
+    if (vision.catalog) {
+      const key = normalizeServiceBase(next.visionEngine.endpoint);
+      const catalog = normalizeCatalog(vision.catalog);
+      if (key && catalog) next.visionEngine.catalogs[key] = catalog;
     }
   }
 
@@ -315,6 +405,8 @@ export function applyAiConfigPatch(
   if (catalog) {
     next.fillEngine.model = resolveActiveModel(catalog, next.fillEngine.model);
   }
+  ensureVisionModelSelected(next);
+  resolveVisionModel(next);
   return next;
 }
 
@@ -330,6 +422,14 @@ export function toPublicAiConfig(
       model: config.fillEngine.model,
       enabled: config.fillEngine.enabled,
       catalogs: JSON.parse(JSON.stringify(config.fillEngine.catalogs)),
+    },
+    visionEngine: {
+      endpoint: config.visionEngine.endpoint,
+      apiKey: '',
+      apiKeySet: !!config.visionEngine.apiKey,
+      model: config.visionEngine.model,
+      enabled: config.visionEngine.enabled,
+      catalogs: JSON.parse(JSON.stringify(config.visionEngine.catalogs)),
     },
     ocrEngine: {
       provider: config.ocrEngine.provider,

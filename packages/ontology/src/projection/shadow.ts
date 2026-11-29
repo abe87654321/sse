@@ -44,6 +44,7 @@ interface ColumnSpec {
   column: string;
   predicate: string;
   type: ValueType;
+  expression?: string;
   transform?: (row: Record<string, any>) => unknown;
 }
 
@@ -81,6 +82,8 @@ const TABLES: TableSpec[] = [
         column: 'department',
         predicate: 'department',
         type: 'string',
+        expression:
+          "COALESCE((SELECT name FROM departments WHERE id = users.department_id), '未分配')",
         transform: (row) => row.department ?? '未分配',
       },
       { column: 'role', predicate: 'role', type: 'string' },
@@ -211,6 +214,13 @@ const RELATIONS: RelationSpec[] = [
     predicate: 'hasPaymentReceipt',
     table: 'payment_receipts',
     countSql: 'SELECT COUNT(*)::int AS count FROM payment_receipts WHERE report_id IS NOT NULL',
+  },
+  {
+    predicate: 'approverOf',
+    table: 'users',
+    // Soft-deleted users are not projected with approverOf edges.
+    countSql:
+      'SELECT COUNT(*)::int AS count FROM department_approvers da JOIN users u ON u.id = da.user_id WHERE u.deleted_at IS NULL',
   },
 ];
 
@@ -461,7 +471,12 @@ async function compareSampleRows(
   sampleSize: number,
   differences: ShadowDifference[],
 ): Promise<void> {
-  const columns = [...spec.columns.map((column) => column.column), ...(spec.extraSelect ?? [])];
+  const columns = [
+    ...spec.columns.map((column) =>
+      column.expression ? `${column.expression} AS ${column.column}` : column.column
+    ),
+    ...(spec.extraSelect ?? []),
+  ];
   const selectList = ['id', ...columns].join(', ');
   let lastId = ZERO_UUID;
   let sampled = 0;

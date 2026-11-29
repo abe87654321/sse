@@ -3,6 +3,7 @@ import { OntologyEngine, getQueryService, scopeGraphForUser } from '@sse/ontolog
 import { authMiddleware, resolveDataScope } from '@sse/auth';
 import { UserRole } from '@sse/shared';
 import { AppError } from '../middleware/error';
+import { requireWritable } from '../middleware/rbac';
 import { PgUserRepo, pool } from '@sse/db';
 import { getEngine } from './ontology-helpers';
 import { listAllEntities } from './ontology-pagination';
@@ -22,6 +23,7 @@ function scopedGraph(req: Request) {
     role: req.user!.role,
     userId: req.user!.userId,
     department: req.user!.department,
+    departments: req.user!.approverDepartments,
   });
 }
 
@@ -35,6 +37,7 @@ function v2Scope(req: Request) {
     role: req.user!.role,
     userId: req.user!.userId,
     department: req.user!.department,
+    approverDepartments: req.user!.approverDepartments,
   });
 }
 
@@ -74,7 +77,7 @@ async function attachAvatars(graph: { nodes: any[]; edges: any[] }): Promise<voi
   }
 }
 
-router.post('/submit-from-text', asyncWrap(async (req, res) => {
+router.post('/submit-from-text', requireWritable(), asyncWrap(async (req, res) => {
   const { text } = req.body;
   if (!text) throw new AppError(400, 'INVALID_PARAMS', '请提供 text');
   const result = await getEngine().submitFromText(text, req.user!.userId, req.headers.authorization?.split(' ')[1] || '');
@@ -328,7 +331,7 @@ router.post('/query-expense-status', asyncWrap(async (req, res) => {
 
   if (role !== 'admin' && role !== 'finance') {
     if (role === 'dept_approver' && department) {
-      sql += ` AND u.department = $${idx++}`;
+      sql += ` AND u.department_id = (SELECT id FROM departments WHERE name = $${idx++})`;
       values.push(department);
     } else {
       sql += ` AND er.user_id = $${idx++}`;

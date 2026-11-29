@@ -1,5 +1,5 @@
 import { Router, Request, Response, NextFunction } from 'express';
-import { PgUserRepo } from '@sse/db';
+import { PgUserRepo, PgApproverAssignmentRepo } from '@sse/db';
 import {
   signToken,
   signRefreshToken,
@@ -12,6 +12,7 @@ import {
   checkRateLimit,
   pruneRateLimitStore,
   MAX_PASSWORD_BYTES,
+  hashMcpApiKey,
 } from '@sse/auth';
 import type { RateLimitWindow } from '@sse/auth';
 import { AppError } from '../middleware/error';
@@ -22,6 +23,23 @@ import { getRequestId, recordAuditEvent } from '../services/audit';
 
 const router = Router();
 const userRepo = new PgUserRepo();
+const approverRepo = new PgApproverAssignmentRepo();
+
+function buildCapabilities(role: string, approverDepartments: string[]) {
+  const isAdmin = role === 'admin';
+  const isFinance = role === 'finance';
+  const isAuditor = role === 'auditor';
+  return {
+    canSubmit: !isAuditor,
+    canApproveDepartment: !isAuditor && (isAdmin || approverDepartments.length > 0),
+    canApproveFinanceStep: !isAuditor && (isFinance || isAdmin),
+    canFinalize: !isAuditor && (isFinance || isAdmin),
+    canExport: !isAuditor && (isFinance || isAdmin),
+    canManageUsers: isAdmin,
+    canManageRules: isAdmin,
+    canViewAudit: isAdmin || isAuditor,
+  };
+}
 
 // Login throttling: 10 attempts per (ip, phone) per 15 minutes.
 const LOGIN_RATE_LIMIT_MAX = 10;
@@ -159,6 +177,7 @@ router.post(
     const refreshToken = signRefreshToken(user.id);
 
     await auditLogin(req, 'success', 'ok', user.id);
+    const approverDepartments = await approverRepo.findDepartmentsForUser(user.id);
 
     res.json({
       accessToken,
@@ -171,6 +190,11 @@ router.post(
         department: user.department,
         role: user.role,
         avatarUrl: user.avatarUrl,
+        approverDepartments,
+        capabilities: buildCapabilities(
+          user.role,
+          approverDepartments.map((d) => d.name)
+        ),
       },
     });
   })
@@ -185,12 +209,13 @@ router.post(
       throw new AppError(400, 'INVALID_PARAMS', '请提供 apiKey');
     }
 
+    const keyHash = hashMcpApiKey(apiKey);
     const { rows } = await pool.query(
-      `SELECT key, user_id, role, department, is_active
+      `SELECT user_id, is_active
        FROM mcp_api_keys
-      WHERE key = $1
+      WHERE key_hash = $1
         AND (expires_at IS NULL OR expires_at > NOW())`,
-      [apiKey]
+      [keyHash]
     );
     if (rows.length === 0) {
       await auditApiKeyLogin(req, 'failure', 'invalid_key');
@@ -213,15 +238,21 @@ router.post(
       throw new AppError(403, 'UNAUTHORIZED', '账号已被禁用');
     }
 
+    // Best-effort "last used" timestamp for the admin key console.
+    await pool
+      .query('UPDATE mcp_api_keys SET last_used_at = NOW() WHERE key_hash = $1', [keyHash])
+      .catch(() => {});
+
     // The user row is the source of truth for role/department. The key only
     // proves identity; a stale key must not preserve an elevated role.
     const accessToken = signToken({
       userId: user.id,
       role: user.role,
-      department: user.department || keyRow.department || '',
+      department: user.department,
     });
 
     await auditApiKeyLogin(req, 'success', 'ok', user.id);
+    const approverDepartments = await approverRepo.findDepartmentsForUser(user.id);
 
     res.json({
       accessToken,
@@ -233,6 +264,11 @@ router.post(
         department: user.department,
         role: user.role,
         avatarUrl: user.avatarUrl,
+        approverDepartments,
+        capabilities: buildCapabilities(
+          user.role,
+          approverDepartments.map((d) => d.name)
+        ),
       },
     });
   })
@@ -297,9 +333,15 @@ router.get(
   asyncWrap(async (req, res) => {
     const user = await userRepo.findById(req.user!.userId);
     if (!user) throw new AppError(404, 'NOT_FOUND', '用户不存在');
+    const approverDepartments = await approverRepo.findDepartmentsForUser(user.id);
     res.json({
       id: user.id, name: user.name, phone: user.phone, email: user.email,
       department: user.department, role: user.role, avatarUrl: user.avatarUrl,
+      approverDepartments,
+      capabilities: buildCapabilities(
+        user.role,
+        approverDepartments.map((d) => d.name)
+      ),
     });
   })
 );

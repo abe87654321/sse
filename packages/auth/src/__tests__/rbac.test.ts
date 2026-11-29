@@ -25,8 +25,32 @@ describe('RBAC', () => {
     expect(canViewReport(UserRole.EMPLOYEE, 'tech', 'tech', 'u1', 'u2')).toBe(false);
   });
 
+  it('auditor can read every report but never write one', () => {
+    expect(canViewReport(UserRole.AUDITOR, 'audit', 'tech', 'u1', 'u2')).toBe(true);
+    expect(canWriteReport(UserRole.AUDITOR, 'audit', 'audit')).toBe(false);
+  });
+
+  it('auditor has no write permissions', () => {
+    const p = getPermissions(UserRole.AUDITOR);
+    expect(p.canSubmit).toBe(false);
+    expect(p.canApprove).toBe(false);
+    expect(p.canFinalize).toBe(false);
+    expect(p.canExport).toBe(false);
+    expect(p.canManageUsers).toBe(false);
+    expect(p.canManageRules).toBe(false);
+  });
+
   it('dept approver without a department cannot match a department-less owner', () => {
     expect(canViewReport(UserRole.DEPT_APPROVER, '', '', 'u1', 'u2')).toBe(false);
+  });
+
+  it('multi-department approver sees the union of assigned departments', () => {
+    expect(
+      canViewReport(UserRole.DEPT_APPROVER, 'tech', 'sales', 'u1', 'u2', ['sales', 'ops'])
+    ).toBe(true);
+    expect(
+      canViewReport(UserRole.DEPT_APPROVER, 'tech', 'tech', 'u1', 'u2', ['sales'])
+    ).toBe(false);
   });
 
   it('employee cannot view a report with an empty owner id', () => {
@@ -39,6 +63,10 @@ describe('RBAC', () => {
       expect(resolveDataScope({ role: UserRole.FINANCE, userId: 'u1' })).toEqual({ kind: 'all' });
     });
 
+    it('grants full read scope to the auditor', () => {
+      expect(resolveDataScope({ role: UserRole.AUDITOR, userId: 'u1' })).toEqual({ kind: 'all' });
+    });
+
     it('scopes a department approver to their department', () => {
       expect(resolveDataScope({ role: UserRole.DEPT_APPROVER, userId: 'u1', department: 'tech' }))
         .toEqual({ kind: 'department', department: 'tech' });
@@ -47,6 +75,28 @@ describe('RBAC', () => {
     it('fails closed for a department approver without a department', () => {
       expect(resolveDataScope({ role: UserRole.DEPT_APPROVER, userId: 'u1', department: '' }))
         .toEqual({ kind: 'deny' });
+    });
+
+    it('scopes a multi-department approver to their assigned departments', () => {
+      expect(
+        resolveDataScope({
+          role: UserRole.DEPT_APPROVER,
+          userId: 'u1',
+          department: 'tech',
+          approverDepartments: ['sales', 'ops'],
+        })
+      ).toEqual({ kind: 'departments', departments: ['sales', 'ops'] });
+    });
+
+    it('fails closed when assignments are supplied but empty', () => {
+      expect(
+        resolveDataScope({
+          role: UserRole.DEPT_APPROVER,
+          userId: 'u1',
+          department: 'tech',
+          approverDepartments: [],
+        })
+      ).toEqual({ kind: 'deny' });
     });
 
     it('scopes an employee to themselves', () => {

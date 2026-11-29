@@ -3,4 +3,5 @@ export enum UserRole {
   DEPT_APPROVER = 'dept_approver',
   FINANCE = 'finance',
   ADMIN = 'admin',
+  AUDITOR = 'auditor',
 }
