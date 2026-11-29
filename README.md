@@ -51,12 +51,14 @@
 | 🤖 **Ontology / Knowledge Graph** | Semantic reasoning engine — multi-system data fusion, configurable inference rules, SPARQL cross-domain queries |
 | 🧠 **AI Semantic Engine** | LLM-powered entity extraction, category matching, and NL explanation |
 | ⚙️ **Admin Engine Setup** | Text fill engine + separate screenshot vision engine: root URL, API key, model catalog picker, connectivity test, text/vision/OCR test panels |
-| 📊 **Statistics & Export** | Charts, monthly trends, Excel export |
+| 📊 **Statistics & Export** | Charts, monthly trends; export CSV/JSON/XLSX with line items, invoices, approval chain and payment (finance/admin) |
+| 🗄️ **Backup & Restore** | Admin backup/restore console + CLI: PostgreSQL JSONL + MinIO objects + config, checksum verify, drill restore & cleanup |
+| 🧾 **Audit Log** | Append-only `audit_events` (login, CRUD, export, download, config, roles, identity sync) with read-only auditor console |
 | 🔔 **Notifications** | In-app + SMS + Email for approval / payment / broadcast events, per-user preferences, delivery tracking and bounce alerts |
 | 📡 **MCP Protocol** | 22 tools for AI Agent integration (stdio + Streamable HTTP) |
 | 🔗 **SCIM 2.0 + MDM** | External identity sync via SCIM and MDM Webhook |
 | 🗂️ **Object Storage** | Invoice files in MinIO, DB holds references only |
-| 🔐 **RBAC** | 4 roles with data scope isolation |
+| 🔐 **RBAC** | 5 roles with data scope isolation (adds read-only auditor + audit console) |
 
 ---
 
@@ -390,7 +392,7 @@ troubleshooting: [Ontology v2 runbook](docs/2026-11-10-ontology-v2-runbook.md).
 | Doc | Content |
 |-----|---------|
 | [系统需求设计 (v2)](docs/2026-07-06-sse-design.md) | Full feature spec, data model, API, MCP schema |
-| [部署文档 (DEPLOYMENT.md)](docs/DEPLOYMENT.md) | Current install/upgrade guide: offline MinIO, AI fill + screenshot vision engine, multi-invoice recognition, drafts, notifications, MCP, systemd, troubleshooting |
+| [部署文档 (DEPLOYMENT.md)](docs/DEPLOYMENT.md) | Current install/upgrade guide: offline MinIO, AI fill + screenshot vision engine, multi-invoice recognition, drafts, auditor role, MCP key management, export & backup/restore, systemd, troubleshooting |
 | [详细部署手册 (2026-11-09)](docs/2026-11-09-sse-deployment.md) | In-depth reference: environment variables, production reverse proxy, backup/restore, appendices |
 | [MinIO 本地镜像](images/minio/sse-minio-local.meta.txt) | Bundled image version, SHA-256, offline load & verification |
 | [本体层设计](docs/2026-07-26-ontology-design.md) | OWL ontology + semantic orchestration engine |
@@ -400,6 +402,7 @@ troubleshooting: [Ontology v2 runbook](docs/2026-11-10-ontology-v2-runbook.md).
 | [UserPicker 设计](docs/2026-07-26-userpicker-design.md) | Reusable user search/select component |
 | [审批流设计器](docs/2026-07-07-workflow-organisation-design.md) | Visual drag-drop approval flow designer |
 | [实体关系与权限矩阵](docs/2026-07-07-er-permission-matrix.md) | ER diagram, RBAC data scope, permission matrix |
+| [开发过程记录 (2026-11-29)](docs/2026-11-29-sse-process.md) | P1 completion: read-only auditor + audit console; MCP key hashing & management; CSV/JSON/XLSX export + backup/restore |
 | [开发过程记录 (2026-11-28)](docs/2026-11-28-sse-process.md) | AI recognition feedback + configurable vision model; batch invoice/folder recognition; source files attached; draft autosave + session-expiry banner |
 | [开发过程记录 (2026-11-27)](docs/2026-11-27-sse-process.md) | Quick-approve verification ack; multi-department approvers (design + implementation); ontology `approverOf` projection |
 | [开发过程记录 (2026-11-11)](docs/2026-11-11-sse-process.md) | Ontology workbench UI, graph state persistence, readable labels, drag spring-back, shadow gate |
@@ -416,6 +419,12 @@ troubleshooting: [Ontology v2 runbook](docs/2026-11-10-ontology-v2-runbook.md).
 ---
 
 ## 🆕 Recent Updates / 最近更新
+
+- **2026-11-29** — P1 清单收尾（审计员 / MCP 密钥 / 导出与备份）：
+  - **只读审计员 `auditor`**：可查看全部报销/统计/本体 + 审计日志；写操作返回 `403 READ_ONLY`；新增 `/audit` 审计台与 `/audit/events`。
+  - **MCP 密钥哈希化（迁移 029）**：库里只存 SHA-256；新增「系统管理 → MCP 密钥」创建/吊销/轮换/过期/最近使用，明文仅创建时显示一次。
+  - **导出补齐**：`/statistics/export?format=csv|json|xlsx` 含明细/发票/审批链/付款并写入导出审计。
+  - **备份与恢复**：管理端 `/admin/backups` + CLI `pnpm sse-backup`（PostgreSQL + MinIO + 配置，校验/演练/清理）。
 
 - **2026-11-28** — AI recognition reliability + draft safety:
   - AI recognize / invoice upload now use a **120s timeout** and show errors and empty results **inline in the AI card** instead of the page footer.

@@ -1,6 +1,6 @@
 # SSE 智能报销系统 — 部署指南（当前版本）
 
-> 本文是**当前的部署与升级入口**，覆盖离线 MinIO、AI 智能填单 / 截图视觉模型、批量发票识别、草稿恢复与会话过期处理。
+> 本文是**当前的部署与升级入口**，覆盖离线 MinIO、AI 智能填单 / 截图视觉模型、批量发票识别、草稿恢复与会话过期处理，以及只读审计员、MCP 密钥管理、导出与备份/恢复。
 > 更细的历史手册见 [详细部署手册 (2026-11-09)](./2026-11-09-sse-deployment.md)（环境变量全集、反向代理、备份恢复、附录）。
 
 ---
@@ -35,7 +35,7 @@ docker compose up -d
 pnpm build
 
 cp .env.example .env          # 至少修改 JWT_SECRET
-DB_PORT=5433 pnpm migrate     # 应用全部迁移（当前最新 028）
+DB_PORT=5433 pnpm migrate     # 应用全部迁移（当前最新 029）
 pnpm dev                      # 并行启动 API + Web + stdio MCP
 ```
 
@@ -63,6 +63,10 @@ pnpm dev
 | `ONTOLOGY_V2` | `0` 关闭 / `shadow` 影子比对 / `on` 启用 |
 | `SCIM_TOKEN` / `MDM_TOKEN` / `*_SIGNING_SECRET` | 外部身份同步（生产必填） |
 | `SMS_PROVIDER` / `EMAIL_PROVIDER` | `log` 为调试，生产改为 `aliyun` / `smtp` |
+| `MCP_KEY_REFRESH_MS` | MCP 端 DB 密钥刷新周期（默认 `60000`），吊销在 MCP 进程内最长 60s 生效 |
+| `BACKUP_DIR` | 备份产物目录（默认 `./backups`） |
+| `MINIO_BACKUP_BUCKET` / `MINIO_BACKUP_PREFIX` | 备份上传到 MinIO 的桶与前缀 |
+| `BACKUP_RESTORE_ENABLED` | `true` 才允许管理端执行恢复/演练清理（默认关闭） |
 
 AI / 截图视觉 / OCR 的模型地址、密钥、模型名都在**系统管理**里配置并保存到 `ai-config.json`，修改即时生效，无需重启。
 
@@ -176,6 +180,8 @@ DB_PORT=5433 pnpm migrate       # 幂等，可安全重复执行
 ```
 
 > **注意**：升级期间不要在生产用户正在填写的页面上直接触发 HMR（开发模式）。正式环境请用构建产物发布；即使发生重载，草稿也会自动恢复。
+>
+> **迁移 029**：会回填 `mcp_api_keys` 哈希并删除明文 `key` 列；必须 `pnpm migrate` 后再重启 API/MCP（旧代码不能继续运行）。P1-7 导出/备份**没有**新迁移。
 
 ---
 
@@ -202,9 +208,52 @@ AI：
 - [ ] 保存草稿/提交后不再恢复旧草稿
 - [ ] Token 失效时只出现顶部重新登录提示，表单内容不丢
 
+安全与运维：
+
+- [ ] 审计员账号登录后进入 `/audit`；可只读查看报销/统计/本体，写接口返回 `403 READ_ONLY`
+- [ ] `/admin/audit-events` 仅管理员；`/audit/events` 管理员+审计员
+- [ ] MCP 密钥可创建（明文仅一次）/吊销/轮换；`mcp_api_keys` 无明文 `key` 列、有唯一 `key_hash`
+- [ ] 导出 CSV/JSON/XLSX 含明细/审批链/付款；`statistics.export` 审计存在
+- [ ] 备份创建与校验通过；`BACKUP_RESTORE_ENABLED=true` 时演练恢复/清理可用
+
 ---
 
-## 10. 排障
+## 10. 角色、MCP 密钥、导出与备份（当前版本）
+
+### 10.1 审计员角色
+
+- 新增 `auditor`：只读查看**全部**报销/统计/本体 + 审计日志；不可提交/审批/付款/编辑/删除/导出/管理。
+- 管理员在「用户管理」把账号设为“审计员”；登录后落在 `/audit`；写接口返回 `403 READ_ONLY`。
+- SCIM/MDM 默认不能创建或降级审计员；仅有明确白名单时例外。
+
+### 10.2 审计日志
+
+- `audit_events` 为追加表（迁移 022），记录登录、增删改、导出、下载、配置、角色、身份同步、MCP 调用；`UPDATE/DELETE` 被触发器拒绝。
+- 管理端 `GET /admin/audit-events`（仅 admin）；审计员 `GET /audit/events`；页面「审计日志」支持来源/动作/操作人/对象/结果/时间筛选。
+
+### 10.3 MCP 密钥管理
+
+- 密钥仅以 SHA-256 哈希存入 `mcp_api_keys.key_hash`；迁移 **029** 回填存量后删除明文 `key` 列。
+- 系统管理 →「MCP 密钥」：创建（明文仅显示一次）、吊销、轮换、设置过期、查看最近使用。
+- 仅管理员可管理；绑定用户须启用；角色/部门始终取用户行（key 只证明身份）。
+- **迁移 029 后旧代码不可运行**：必须先 `pnpm migrate` 再重启 API/MCP；存量客户端持有的明文 key 仍可登录（按哈希匹配）。
+- 吊销在 REST 登录即时生效；MCP 直连受 `MCP_KEY_REFRESH_MS`（默认 60s）缓存影响。
+
+### 10.4 导出
+
+- `GET /statistics/export?format=csv|json|xlsx`（仅 finance/admin）：导出当前筛选范围内全部状态，含明细、发票、审批链、付款。
+- 导出写入 `statistics.export` 审计，记录格式、范围、行数与 SHA-256。
+
+### 10.5 备份与恢复
+
+- 管理端「备份与恢复」`/admin/backups`（仅 admin）与 CLI `pnpm sse-backup`。
+- 内容：PostgreSQL 表 JSONL + MinIO 对象 + 白名单配置文件；含 manifest 与 checksum 校验。
+- 恢复到独立演练库/前缀，成功后写演练记录；清理需确认短语；恢复/清理需 `BACKUP_RESTORE_ENABLED=true`。
+- 详细命令见 `docs/2026-11-22-p1-7-runbook.md`。
+
+---
+
+## 11. 排障
 
 **AI 识别很慢或超时**：文字/发票请求超时为 120s；确认模型服务负载与首包时间。超时会在 AI 卡片内提示。
 
@@ -222,9 +271,10 @@ AI：
 
 ---
 
-## 11. 相关文档
+## 12. 相关文档
 
 - [详细部署手册 (2026-11-09)](./2026-11-09-sse-deployment.md)
-- [开发过程记录 (2026-11-28)](./2026-11-28-sse-process.md)
+- [开发过程记录 (2026-11-29)](./2026-11-29-sse-process.md)（P1-7/10/12 汇总）
+- [P1-7 导出与备份/恢复运行手册](./2026-11-22-p1-7-runbook.md)
 - [本体 v2 运行手册](./2026-11-10-ontology-v2-runbook.md)
 - [MinIO 本地镜像说明](../images/minio/sse-minio-local.meta.txt)
