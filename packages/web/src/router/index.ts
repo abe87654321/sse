@@ -111,6 +111,12 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '部门管理', allowedRoles: ADMIN_ROLES }
       },
       {
+        path: 'admin/mcp-keys',
+        name: 'AdminMcpKeys',
+        component: () => import('@/pages/AdminMcpKeys.vue'),
+        meta: { title: 'MCP 密钥', allowedRoles: ADMIN_ROLES }
+      },
+      {
         path: 'admin/messages',
         name: 'AdminMessages',
         component: () => import('@/pages/AdminMessages.vue'),
