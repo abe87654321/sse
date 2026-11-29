@@ -2,7 +2,6 @@ import { Router, Request, Response, NextFunction } from 'express';
 import {
   PgUserRepo,
   PgApprovalRuleRepo,
-  PgAuditRepo,
   PgDepartmentRepo,
   PgApproverAssignmentRepo,
   ApproverConflictError,
@@ -15,6 +14,7 @@ import { welcomeMessage } from '@sse/notifications';
 import { AppError } from '../middleware/error';
 import { sendNotificationSafe } from '../services/notifications';
 import { syncDepartmentChange } from '../services/department-ontology';
+import { queryAuditEvents } from './audit';
 
 import { readFileSync, existsSync } from 'fs';
 import { join } from 'path';
@@ -149,6 +149,19 @@ async function resolveDepartment(
 }
 
 const ASSIGNABLE_APPROVER_ROLES = new Set<string>([UserRole.DEPT_APPROVER, UserRole.ADMIN]);
+const KNOWN_ROLES = new Set<string>([
+  UserRole.EMPLOYEE,
+  UserRole.DEPT_APPROVER,
+  UserRole.FINANCE,
+  UserRole.ADMIN,
+  UserRole.AUDITOR,
+]);
+
+function assertKnownRole(role: unknown): void {
+  if (typeof role !== 'string' || !KNOWN_ROLES.has(role)) {
+    throw new AppError(400, 'INVALID_ROLE', '无效的角色类型');
+  }
+}
 
 function readApproverDepartmentIds(body: any): string[] | undefined {
   const raw = body?.approverDepartmentIds;
@@ -185,42 +198,10 @@ function mapApproverConflict(error: unknown): void {
   }
 }
 
-let auditRepo: PgAuditRepo | null = null;
-function getAuditRepo(): PgAuditRepo {
-  if (!auditRepo) auditRepo = new PgAuditRepo();
-  return auditRepo;
-}
-
-function parseAuditDate(value: unknown, label: string): string | undefined {
-  if (value === undefined || value === '') return undefined;
-  if (typeof value !== 'string' || Number.isNaN(Date.parse(value))) {
-    throw new AppError(400, 'INVALID_PARAMS', `${label} 时间格式无效`);
-  }
-  return value;
-}
-
 router.get(
   '/audit-events',
   asyncWrap(async (req, res) => {
-    const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 200);
-    const offset = Math.max(Number(req.query.offset) || 0, 0);
-    const stringParam = (value: unknown): string | undefined =>
-      typeof value === 'string' && value !== '' ? value : undefined;
-
-    const { items, total } = await getAuditRepo().query({
-      source: stringParam(req.query.source),
-      action: stringParam(req.query.action),
-      actorId: stringParam(req.query.actorId),
-      entityType: stringParam(req.query.entityType),
-      entityId: stringParam(req.query.entityId),
-      outcome: stringParam(req.query.outcome),
-      from: parseAuditDate(req.query.from, 'from'),
-      to: parseAuditDate(req.query.to, 'to'),
-      limit,
-      offset,
-    });
-
-    res.json({ items, total, limit, offset });
+    res.json(await queryAuditEvents(req));
   })
 );
 
@@ -252,6 +233,8 @@ router.post(
     if (!name || !phone || !role) {
       throw new AppError(400, 'INVALID_PARAMS', '名称、手机号、部门、角色不能为空');
     }
+
+    assertKnownRole(role);
 
     if (!password) {
       throw new AppError(400, 'INVALID_PARAMS', '密码不能为空');
@@ -318,6 +301,7 @@ router.get(
       dept_approver: 0,
       finance: 0,
       admin: 0,
+      auditor: 0,
     };
     for (const row of rows) {
       if (result.hasOwnProperty(row.role)) {
@@ -347,6 +331,10 @@ router.put(
     const { name, phone, email, role, status, password } = req.body;
     const departmentChanged =
       req.body.departmentId !== undefined || req.body.department !== undefined;
+
+    if (role !== undefined) {
+      assertKnownRole(role);
+    }
 
     const user = await userRepo.findById(id);
     if (!user) {

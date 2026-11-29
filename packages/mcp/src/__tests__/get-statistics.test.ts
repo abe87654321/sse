@@ -10,6 +10,7 @@ import { handler } from "../tools/get-statistics";
 registerApiKey("emp-key", { userId: "u-emp", role: "employee", department: "技术部" });
 registerApiKey("fin-key", { userId: "u-fin", role: "finance", department: "财务部" });
 registerApiKey("aud-key", { userId: "u-aud", role: "auditor", department: "技术部" });
+registerApiKey("ghost-key", { userId: "u-ghost", role: "ghost", department: "技术部" });
 
 function payload(result: { content: Array<{ text: string }> }): any {
   return JSON.parse(result.content[0].text);
@@ -133,8 +134,15 @@ describe("get_statistics", () => {
     expect(payload(res).scope).toBe("all");
   });
 
-  it("denies roles without a data scope", async () => {
+  it("grants auditors full read scope", async () => {
     const res = await handler({ api_key: "aud-key" });
+
+    expect(res.isError).toBeUndefined();
+    expect(payload(res).scope).toBe("all");
+  });
+
+  it("denies roles without a data scope", async () => {
+    const res = await handler({ api_key: "ghost-key" });
 
     expect(res.isError).toBe(true);
     expect(payload(res).error.code).toBe("FORBIDDEN");

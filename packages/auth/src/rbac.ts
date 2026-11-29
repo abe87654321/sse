@@ -42,6 +42,14 @@ export const ROLE_PERMISSIONS: Record<UserRole, Permission> = {
     canManageUsers: true,
     canManageRules: true,
   },
+  [UserRole.AUDITOR]: {
+    canSubmit: false,
+    canApprove: false,
+    canFinalize: false,
+    canExport: false,
+    canManageUsers: false,
+    canManageRules: false,
+  },
 };
 
 export function getPermissions(role: UserRole): Permission {
@@ -57,6 +65,9 @@ export function canViewReport(
   viewerDepartments?: string[]
 ): boolean {
   if (viewerRole === UserRole.ADMIN || viewerRole === UserRole.FINANCE) return true;
+  // Auditors are read-only reviewers: they may open any report, but writes and
+  // sensitive receipt/invoice details stay gated elsewhere.
+  if (viewerRole === UserRole.AUDITOR) return true;
   // When approver assignments are supplied they replace the single home
   // department: the approver sees the union of the departments they approve.
   if (viewerDepartments !== undefined) {
@@ -87,6 +98,7 @@ export function resolveDataScope(viewer: {
   switch (viewer.role) {
     case UserRole.ADMIN:
     case UserRole.FINANCE:
+    case UserRole.AUDITOR:
       return { kind: 'all' };
     case UserRole.DEPT_APPROVER:
       if (viewer.approverDepartments !== undefined) {
@@ -114,5 +126,7 @@ export function canWriteReport(
   ownerId: string
 ): boolean {
   if (viewerRole === UserRole.ADMIN || viewerRole === UserRole.FINANCE) return true;
+  // Read-only auditor never writes, including their own draft reports.
+  if (viewerRole === UserRole.AUDITOR) return false;
   return !!viewerId && viewerId === ownerId;
 }

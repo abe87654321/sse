@@ -8,7 +8,7 @@ export interface GraphScope {
   departments?: string[];
 }
 
-const FULL_ACCESS_ROLES = new Set<string>([UserRole.ADMIN, UserRole.FINANCE]);
+const FULL_ACCESS_ROLES = new Set<string>([UserRole.ADMIN, UserRole.FINANCE, UserRole.AUDITOR]);
 
 function normalize(value: unknown): string {
   return typeof value === 'string' ? value.trim().toLowerCase() : '';

@@ -27,14 +27,16 @@ const approverRepo = new PgApproverAssignmentRepo();
 function buildCapabilities(role: string, approverDepartments: string[]) {
   const isAdmin = role === 'admin';
   const isFinance = role === 'finance';
+  const isAuditor = role === 'auditor';
   return {
-    canSubmit: true,
-    canApproveDepartment: isAdmin || approverDepartments.length > 0,
-    canApproveFinanceStep: isFinance || isAdmin,
-    canFinalize: isFinance || isAdmin,
-    canExport: isFinance || isAdmin,
+    canSubmit: !isAuditor,
+    canApproveDepartment: !isAuditor && (isAdmin || approverDepartments.length > 0),
+    canApproveFinanceStep: !isAuditor && (isFinance || isAdmin),
+    canFinalize: !isAuditor && (isFinance || isAdmin),
+    canExport: !isAuditor && (isFinance || isAdmin),
     canManageUsers: isAdmin,
     canManageRules: isAdmin,
+    canViewAudit: isAdmin || isAuditor,
   };
 }
 

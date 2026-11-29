@@ -4,7 +4,7 @@ import { ApprovalEngine, aggregateVerificationStatus, NoApproverError } from '@s
 import { ApprovalResult, ReportStatus, UserRole } from '@sse/shared';
 import { expenseApprovedMessage, expenseRejectedMessage } from '@sse/notifications';
 import { authMiddleware } from '@sse/auth';
-import { requireRole } from '../middleware/rbac';
+import { requireRole, requireWritable } from '../middleware/rbac';
 import { AppError } from '../middleware/error';
 import { sendNotificationSafe } from '../services/notifications';
 
@@ -30,6 +30,7 @@ function asyncWrap(fn: (req: Request, res: Response, next: NextFunction) => Prom
 }
 
 router.use(authMiddleware);
+router.use(requireWritable());
 
 router.get(
   '/pending',

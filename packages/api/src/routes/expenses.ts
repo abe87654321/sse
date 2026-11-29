@@ -21,6 +21,7 @@ import type { ExpenseQuery, VerificationSourceInvoice } from '@sse/core';
 import type { PaymentReceipt } from '@sse/shared';
 import { authMiddleware, canViewReport, canWriteReport } from '@sse/auth';
 import { uploadInvoice, uploadPaymentReceipt, validateUploadSignature } from '../middleware/upload';
+import { requireWritable } from '../middleware/rbac';
 import { AppError } from '../middleware/error';
 import { MinioStorage } from '../storage/minio-storage';
 import { createOCREngine } from '../services/ai-engines';
@@ -86,6 +87,7 @@ async function assertReportAccess(
 }
 
 router.use(authMiddleware);
+router.use(requireWritable());
 
 router.post(
   '/',
@@ -134,7 +136,11 @@ router.get(
 
     let result: { results: any[]; total: number };
 
-    if (role === UserRole.ADMIN || role === UserRole.FINANCE) {
+    if (
+      role === UserRole.ADMIN ||
+      role === UserRole.FINANCE ||
+      role === UserRole.AUDITOR
+    ) {
       result = await expenseRepo.findMany(query);
     } else if (role === UserRole.DEPT_APPROVER) {
       const scopeDepartments =
@@ -254,6 +260,7 @@ router.get(
     const isOwner = report.userId === userId;
     const isAdmin = role === UserRole.ADMIN;
     const isFinance = role === UserRole.FINANCE;
+    const isAuditor = role === UserRole.AUDITOR;
     const isDraftOrRejected = report.status === ReportStatus.DRAFT || report.status === ReportStatus.REJECTED;
     const isPending = report.status === ReportStatus.PENDING;
     const isPaid = report.status === ReportStatus.PAID;
@@ -274,13 +281,13 @@ router.get(
     }
 
     const viewerActions = {
-      canEdit: (!isApprovedOrPaid && (isAdmin || (isOwner && isDraftOrRejected))),
-      canSubmit: (!isApprovedOrPaid && (isAdmin || (isOwner && isDraftOrRejected))),
-      canDelete: report.status === ReportStatus.DRAFT && (isAdmin || isOwner),
-      canApprove: (!isApprovedOrPaid && isAdmin) || canApprove,
-      canReject: (!isApprovedOrPaid && isAdmin) || canReject,
-      canPay: (isAdmin || isFinance) && report.status === ReportStatus.APPROVED,
-      canManagePayment: (isAdmin || isFinance) && isPaid,
+      canEdit: !isAuditor && (!isApprovedOrPaid && (isAdmin || (isOwner && isDraftOrRejected))),
+      canSubmit: !isAuditor && (!isApprovedOrPaid && (isAdmin || (isOwner && isDraftOrRejected))),
+      canDelete: !isAuditor && report.status === ReportStatus.DRAFT && (isAdmin || isOwner),
+      canApprove: !isAuditor && ((!isApprovedOrPaid && isAdmin) || canApprove),
+      canReject: !isAuditor && ((!isApprovedOrPaid && isAdmin) || canReject),
+      canPay: !isAuditor && (isAdmin || isFinance) && report.status === ReportStatus.APPROVED,
+      canManagePayment: !isAuditor && (isAdmin || isFinance) && isPaid,
     };
 
     const itemIds = items.map((i: any) => i.id);

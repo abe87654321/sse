@@ -25,6 +25,21 @@ describe('RBAC', () => {
     expect(canViewReport(UserRole.EMPLOYEE, 'tech', 'tech', 'u1', 'u2')).toBe(false);
   });
 
+  it('auditor can read every report but never write one', () => {
+    expect(canViewReport(UserRole.AUDITOR, 'audit', 'tech', 'u1', 'u2')).toBe(true);
+    expect(canWriteReport(UserRole.AUDITOR, 'audit', 'audit')).toBe(false);
+  });
+
+  it('auditor has no write permissions', () => {
+    const p = getPermissions(UserRole.AUDITOR);
+    expect(p.canSubmit).toBe(false);
+    expect(p.canApprove).toBe(false);
+    expect(p.canFinalize).toBe(false);
+    expect(p.canExport).toBe(false);
+    expect(p.canManageUsers).toBe(false);
+    expect(p.canManageRules).toBe(false);
+  });
+
   it('dept approver without a department cannot match a department-less owner', () => {
     expect(canViewReport(UserRole.DEPT_APPROVER, '', '', 'u1', 'u2')).toBe(false);
   });
@@ -46,6 +61,10 @@ describe('RBAC', () => {
     it('grants full scope to admin and finance', () => {
       expect(resolveDataScope({ role: UserRole.ADMIN, userId: 'u1', department: 'x' })).toEqual({ kind: 'all' });
       expect(resolveDataScope({ role: UserRole.FINANCE, userId: 'u1' })).toEqual({ kind: 'all' });
+    });
+
+    it('grants full read scope to the auditor', () => {
+      expect(resolveDataScope({ role: UserRole.AUDITOR, userId: 'u1' })).toEqual({ kind: 'all' });
     });
 
     it('scopes a department approver to their department', () => {

@@ -9,8 +9,8 @@ export type RoleResolution =
       requestedRole: string;
     };
 
-const KNOWN_ROLES = new Set(['employee', 'dept_approver', 'finance', 'admin']);
-const PRIVILEGED_ROLES = new Set(['dept_approver', 'finance', 'admin']);
+const KNOWN_ROLES = new Set(['employee', 'dept_approver', 'finance', 'admin', 'auditor']);
+const PRIVILEGED_ROLES = new Set(['dept_approver', 'finance', 'admin', 'auditor']);
 
 function parseList(value: string | undefined): string[] {
   if (!value) return [];

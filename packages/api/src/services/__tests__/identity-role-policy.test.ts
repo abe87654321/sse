@@ -62,6 +62,24 @@ describe('resolveProvisionedRole', () => {
     ).toEqual(expect.objectContaining({ allowed: false, code: 'INVALID_ROLE' }));
   });
 
+  it('does not provision the auditor role from external sources by default', () => {
+    const result = resolveProvisionedRole(
+      { source: 'scim', requestedRole: 'auditor' },
+      noEnv
+    );
+    expect(result.allowed).toBe(false);
+    if (!result.allowed) expect(result.code).toBe('ROLE_NOT_ALLOWED');
+  });
+
+  it('never lets external provisioning demote a local auditor', () => {
+    expect(
+      resolveProvisionedRole(
+        { source: 'scim', requestedRole: 'employee', currentRole: 'auditor' },
+        noEnv
+      )
+    ).toEqual({ allowed: true, role: 'auditor', preserved: true });
+  });
+
   it('never lets external provisioning demote a privileged local user', () => {
     expect(
       resolveProvisionedRole(
