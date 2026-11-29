@@ -73,8 +73,71 @@ pnpm -r build
 | P1-7 | 导出补齐 + XLSX + 备份恢复 | ⏳ 分支 `feat/p1-7-export-backup-restore` 已实现，待 rebase 合并 |
 | P1-8 | 统计口径一致性 | ✅ |
 | P1-9 | 真实部门 CRUD | ✅ |
-| P1-10 | MCP Key 管理界面 + 哈希存储 | 待处理 |
+| P1-10 | MCP Key 管理界面 + 哈希存储 | ✅（本会话 P1-10 段） |
 | P1-11 | 导航按角色过滤 | ✅ |
-| P1-12 | 只读审计员角色 + 审计查询页面 | ✅（本次会话） |
+| P1-12 | 只读审计员角色 + 审计查询页面 | ✅ |
 
-**剩余：** P1-10（MCP Key 生命周期），以及 P1-7 分支合入。
+**剩余：** 仅 P1-7 分支合入。
+
+---
+
+# P1-10：MCP 密钥哈希与管理
+
+> 设计：`docs/superpowers/specs/2026-11-29-p1-10-mcp-key-management-design.md`
+> TDD 证据：`docs/testing/mcp-key-management.tdd.md`
+
+## 一、落地内容
+
+| 层 | 变更 |
+|---|---|
+| auth | 新增 `hashMcpApiKey()`（SHA-256 hex），`generateMcpApiKey()` 不变 |
+| db | 迁移 `029_mcp_api_key_hashing.sql`：pgcrypto、`key_hash/name/last_used_at/revoked_at`、回填、唯一索引、**删除明文 `key` 列** |
+| api/auth | `/auth/api-key-login` 改为哈希查询，成功后 best-effort 更新 `last_used_at` |
+| mcp | `refreshApiKeys` 读取 `key_hash`，`dbKeys` 以哈希为键；`validateApiKey` 哈希校验；命中 DB 时 60s 节流更新 last_used |
+| api/admin | 新增 `GET/POST /admin/mcp-keys`、`POST /:id/revoke`、`POST /:id/rotate`（事务）、`PATCH /:id`；创建/轮换一次性返回明文 |
+| web | 新增 `/admin/mcp-keys` 页面与导航：列表、创建、吊销、轮换、一次性明文展示 |
+
+## 二、行为与安全
+
+- 库中仅存 SHA-256 哈希；列表/日志不含 key/hash；明文只在创建/轮换响应出现一次。
+- key 只证明身份，角色/部门始终取用户行；绑定用户须存在且启用。
+- 轮换在 `withTransaction` 内吊销旧 key 并签发新 key。
+- 所有管理写操作经 `auditMutations` 写入 `audit_events`（分类 `mcp_key`）。
+- MCP 进程吊销生效受 `MCP_KEY_REFRESH_MS`（默认 60s）缓存影响；REST 登录即时生效。
+
+## 三、验证
+
+```text
+pnpm -r test    -> 969 passed（web 125 / core 75 / db 94 / auth 38 / ai 109 /
+                              notifications 34 / ontology 182 / mcp 60 / api 252）
+pnpm -r build   -> 11/11 个包完成
+```
+
+审查：哈希/迁移/参数化/事务均正确；JWT 兜底、限流、CSRF、安全响应头为既有全局 P2 项，不在本项范围。
+
+## 四、部署与复测（**必须先迁移**）
+
+```bash
+ssh szl@192.168.3.107
+cd ~/projects/sse
+git fetch origin && git pull --ff-only
+pnpm install --frozen-lockfile
+pnpm -r build
+DB_PORT=5433 pnpm --filter @sse/db migrate     # 029：回填哈希并删除明文 key 列
+
+# 验证列结构
+docker compose exec -T postgres psql -U sse -d sse -c "\d mcp_api_keys"
+# 确认无 key 列、有 key_hash 唯一索引
+```
+
+> 迁移后旧代码（仍读明文 `key`）不可继续运行，需与 API/MCP 同步重启。
+> 存量客户端持有的明文 key 不受影响（登录/校验时哈希匹配）。
+
+复测要点：
+
+1. 管理端「MCP 密钥」创建 → 弹出一次性明文；列表不显示 key/hash。
+2. 用该 key 调 `POST /auth/api-key-login` 成功；`last_used_at` 更新。
+3. 吊销后 REST 登录立即 401/403；MCP 直连在 60s 内失效。
+4. 轮换后旧 key 失效、新 key 可用。
+5. 过期时间设置为过去 → 状态“已过期”，登录拒绝。
+

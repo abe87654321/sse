@@ -333,6 +333,7 @@ External Systems (HR / LDAP / 企业微信)
 - Non-MCP agent frameworks: `GET /openapi.json` (OpenAPI 3.1); exchange a key via `POST /auth/api-key-login`.
 - Start: `MCP_HTTP_PORT=3001 pnpm mcp:http` (stdio remains `pnpm mcp`).
 - Auth: `Authorization: Bearer <mcp-api-key>`; identity is resolved per request and bound to the key's user/role/department.
+- Key management: admin console `/admin/mcp-keys` (create / rotate / revoke / expiry). Keys are stored as SHA-256 hashes and the plaintext is shown only once.
 - Optional env: `MCP_JSON_RESPONSE=1`, `MCP_CORS_ORIGIN`, `MCP_MAX_SESSIONS`, `MCP_MAX_BODY_BYTES`.
 - systemd unit: `deploy/systemd/sse-mcp.service`.
 
