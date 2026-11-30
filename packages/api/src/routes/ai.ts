@@ -9,6 +9,8 @@ import {
   getSmartFillVisionEngine,
   loadAiConfig,
 } from '../services/ai-engines';
+import { buildAiStatus } from '../services/ai-status';
+import { loadTestHistory } from '../services/ai-test-history';
 
 const router = Router();
 router.use(authMiddleware);
@@ -36,6 +38,19 @@ function ocrToExpenseItems(ocr: any) {
 }
 
 const uploadMemory = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
+
+router.get(
+  '/status',
+  asyncWrap(async (req, res) => {
+    const isAdmin = req.user?.role === 'admin';
+    res.json(
+      buildAiStatus(loadAiConfig(), {
+        includeDetails: isAdmin,
+        history: isAdmin ? loadTestHistory() : [],
+      }),
+    );
+  }),
+);
 
 router.post(
   '/parse',
