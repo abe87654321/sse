@@ -20,7 +20,7 @@
           <div class="ai-label">
             <span class="ai-icon">🤖</span>
             <span class="font-heading">AI 智能填单</span>
-            <span class="ai-badge">Beta</span>
+            <AiStatusBadge />
           </div>
           <svg class="ai-arrow" :class="{ open: showAI }" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <polyline points="6 9 12 15 18 9"/>
@@ -30,18 +30,18 @@
           <div class="ai-tabs">
             <button
               class="ai-tab"
-              :class="{ active: aiTab === 'text' }"
-              @click="aiTab = 'text'"
+              :class="{ active: aiTab === 'text', 'ai-tab-disabled': !aiFeatureOn('captureText') }"
+              @click="selectAiTab('text')"
             >📝 文字识别</button>
             <button
               class="ai-tab"
-              :class="{ active: aiTab === 'image' }"
-              @click="aiTab = 'image'"
+              :class="{ active: aiTab === 'image', 'ai-tab-disabled': !aiFeatureOn('captureImage') }"
+              @click="selectAiTab('image')"
             >📸 截图识别</button>
             <button
               class="ai-tab"
-              :class="{ active: aiTab === 'invoice' }"
-              @click="aiTab = 'invoice'"
+              :class="{ active: aiTab === 'invoice', 'ai-tab-disabled': !aiFeatureOn('captureInvoice') }"
+              @click="selectAiTab('invoice')"
             >📄 上传发票</button>
           </div>
 
@@ -287,6 +287,7 @@
         <button class="btn-secondary" @click="handleSave" :disabled="saving">保存草稿</button>
         <button class="btn-primary" @click="handleSubmit" :disabled="saving">{{ saving ? '提交中...' : '提交审批' }}</button>
       </div>
+      <AiSetupGuide :open="aiGuideOpen" :status="aiStore.status" @close="aiGuideOpen = false" />
     </div>
   </div>
 </template>
@@ -296,6 +297,10 @@ import { reactive, computed, ref, watch, onMounted, onBeforeUnmount } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import api from '../api/index'
 import InvoiceVerificationPanel from '../components/InvoiceVerificationPanel.vue'
+import AiStatusBadge from '../components/AiStatusBadge.vue'
+import AiSetupGuide from '../components/AiSetupGuide.vue'
+import { useAiStore } from '../stores/ai'
+import { isAiFeatureEnabled, type AiFeature } from '../utils/ai-status'
 import { apiErrorMessage, downloadFile } from '../utils/download'
 import {
   clearDraftFields,
@@ -321,6 +326,13 @@ let draftReady = false
 
 const showAI = ref(false)
 const aiTab = ref<'text' | 'image' | 'invoice'>('text')
+const aiStore = useAiStore()
+const aiGuideOpen = ref(false)
+const AI_FEATURE_BY_TAB: Record<'text' | 'image' | 'invoice', AiFeature> = {
+  text: 'captureText',
+  image: 'captureImage',
+  invoice: 'captureInvoice',
+}
 const aiTextInput = ref('')
 const aiImagePreview = ref('')
 const aiImageBase64 = ref('')
@@ -362,6 +374,32 @@ const canAIParse = computed(() => {
   if (aiTab.value === 'invoice') return !!aiInvoiceFile.value
   return false
 })
+
+function aiFeatureOn(feature: AiFeature): boolean {
+  // Until the first status response arrives, keep entries usable; the parse
+  // path still turns a 503 into a setup guide either way.
+  if (!aiStore.status) return true
+  return isAiFeatureEnabled(aiStore.status, feature)
+}
+
+function openAiGuide() {
+  aiGuideOpen.value = true
+}
+
+function selectAiTab(tab: 'text' | 'image' | 'invoice') {
+  if (!aiFeatureOn(AI_FEATURE_BY_TAB[tab])) {
+    openAiGuide()
+    return
+  }
+  aiTab.value = tab
+}
+
+function noteAiFailure(cause: any) {
+  if (cause?.response?.status === 503) {
+    void aiStore.refresh(true)
+    openAiGuide()
+  }
+}
 
 interface Category { id: string; name: string }
 const categories = ref<Category[]>([])
@@ -502,11 +540,19 @@ function handleTextInvoiceSelect(e: Event) {
 
 function pickTextInvoiceFiles() {
   invoicePickerOpen.value = false
+  if (!aiFeatureOn('captureInvoice')) {
+    openAiGuide()
+    return
+  }
   textInvoiceFileInput.value?.click()
 }
 
 function pickTextInvoiceFolder() {
   invoicePickerOpen.value = false
+  if (!aiFeatureOn('captureInvoice')) {
+    openAiGuide()
+    return
+  }
   textInvoiceDirInput.value?.click()
 }
 
@@ -540,6 +586,7 @@ async function handleAIParse() {
           )
           items.push(...(res.data.items || []))
         } catch (e: any) {
+          noteAiFailure(e)
           errors.push(`文字识别：${aiErrorMessage(e, '识别失败')}`)
         }
       }
@@ -556,6 +603,7 @@ async function handleAIParse() {
           })
           items.push(...(res.data.items || []).map((item: any) => ({ ...item, sourceFile: file })))
         } catch (e: any) {
+          noteAiFailure(e)
           errors.push(`${file.name}：${aiErrorMessage(e, '识别失败')}`)
         } finally {
           aiFileProgress.value = { done: index + 1, total: files.length }
@@ -585,6 +633,7 @@ async function handleAIParse() {
     }
     aiParsed.value = true
   } catch (e: any) {
+    noteAiFailure(e)
     aiError.value = aiErrorMessage(e, 'AI 识别失败，请重试')
   } finally {
     aiLoading.value = false
@@ -1161,6 +1210,16 @@ async function handleSubmit() {
   font-weight: 600;
 }
 .ai-tab:hover:not(.active) { background: var(--accent-orange-bg); }
+.ai-tab-disabled {
+  opacity: 0.55;
+  text-decoration: line-through;
+}
+.ai-tab-disabled::after {
+  content: ' 未启用';
+  font-size: 0.68rem;
+  text-decoration: none;
+  opacity: 0.9;
+}
 
 .ai-input-row textarea {
   width: 100%;

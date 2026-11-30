@@ -4,7 +4,7 @@
 
     <!-- 智能填单引擎 -->
     <div class="card" style="margin-bottom:20px">
-      <h3 class="font-heading section-title">📝 智能填单引擎</h3>
+      <h3 class="font-heading section-title">📝 智能填单引擎 <AiStatusBadge /></h3>
       <div class="form-grid">
         <div class="field full">
           <label for="fill-endpoint">API 地址</label>
@@ -251,6 +251,7 @@ import api from '../api/index'
 import WorkflowDesigner from '@/components/WorkflowDesigner.vue'
 import ModelPickerDialog from '@/components/ModelPickerDialog.vue'
 import EngineTestPanel from '@/components/EngineTestPanel.vue'
+import AiStatusBadge from '@/components/AiStatusBadge.vue'
 import { normalizeEndpoint } from '@/utils/endpoint'
 
 const cfg = reactive<any>({

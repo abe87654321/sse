@@ -1,5 +1,24 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia } from 'pinia'
+
+function aiStatusFixture() {
+  const engine = (label: string) => ({ state: 'ready', label, reason: null, action: 'admin' })
+  return {
+    checkedAt: new Date().toISOString(),
+    engines: {
+      fill: engine('文字识别'),
+      vision: engine('截图识别'),
+      ocr: engine('发票 OCR'),
+    },
+    features: {
+      captureText: true,
+      captureImage: true,
+      captureInvoice: true,
+      assistant: false,
+    },
+  }
+}
 
 const mocks = vi.hoisted(() => ({
   get: vi.fn(),
@@ -45,9 +64,13 @@ vi.mock('../../utils/expense-draft', () => ({
 import ExpenseForm from '../ExpenseForm.vue'
 
 function mountPage() {
-  mocks.get.mockResolvedValue({ data: [] })
+  mocks.get.mockImplementation((url: string) =>
+    url === '/ai/status'
+      ? Promise.resolve({ data: aiStatusFixture() })
+      : Promise.resolve({ data: [] }),
+  )
   return mount(ExpenseForm, {
-    global: { stubs: { InvoiceVerificationPanel: true } },
+    global: { plugins: [createPinia()], stubs: { InvoiceVerificationPanel: true } },
   })
 }
 
