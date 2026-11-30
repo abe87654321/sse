@@ -165,7 +165,7 @@
 | 计划 | 状态 |
 |---|---|
 | `2026-11-30-stage-a1-platform-foundation.md` | ✅ 已实现（276 tests，待提交） |
-| `stage-a2-ai-capability-status.md` | 待编写 |
+| `stage-a2-ai-capability-status.md` | ✅ A2a 后端 `GET /ai/status` 已完成（291 tests，待提交）；A2b 前端 + README 待编写 |
 | `stage-b1-capture.md` | 待编写 |
 | `stage-b2-ai-runs.md` | 待编写 |
 | `stage-b3-eval-baseline.md` | 待编写 |
