@@ -11,6 +11,17 @@
 
 ---
 
+## 0. 进度快照
+
+| 阶段 | 状态 | 说明 |
+|---|---|---|
+| Stage A（A1/A2a/A2b） | ✅ 已完成，已合并并推送 `master` | 限流/日志/指标 + `GET /ai/status` + 前端状态徽标/引导 + README 修正。过程记录：`docs/2026-11-30-sse-process.md` |
+| Stage B（Phase 1 + 1.5） | ⏳ 下一步 | capture / 动态类别 / ai_runs / 评测基线 |
+| Stage C / D | 待开始 | 见下方阶段定义 |
+
+---
+
+
 ## 1. 三条轨道的关系（不可合并为一个大工程）
 
 | 轨道 | 目标 | 时间 | 本路线中的角色 |
@@ -164,8 +175,8 @@
 
 | 计划 | 状态 |
 |---|---|
-| `2026-11-30-stage-a1-platform-foundation.md` | ✅ 已实现（276 tests，待提交） |
-| `stage-a2-ai-capability-status.md` | ✅ A2a 后端 `GET /ai/status` + A2b 前端徽标/引导 + README 修正已完成（待提交） |
+| `2026-11-30-stage-a1-platform-foundation.md` | ✅ 已实现并合并 master（API 291 tests） |
+| `2026-11-30-stage-a2a-ai-capability-status.md` | ✅ A2a 后端 + A2b 前端 + README，已合并 master（API 291 / Web 147 tests） |
 | `stage-b1-capture.md` | 待编写 |
 | `stage-b2-ai-runs.md` | 待编写 |
 | `stage-b3-eval-baseline.md` | 待编写 |
