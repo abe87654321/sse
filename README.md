@@ -29,8 +29,8 @@
   <text x="60" y="108" text-anchor="middle" font-family="Georgia, serif" font-size="16" font-weight="700" fill="#fff" opacity="0.85" letter-spacing="2">SSE</text>
 </svg>
 
-> AI-powered semantic expense management — **Speak. Scan. Submit.**
-> 面向小微团队的智能报销系统：说话、拍照、自动报销。
+> AI-powered semantic expense management — **Scan. Submit.**
+> 面向小微团队的智能报销系统：拍照、传票、自动报销。
 
 </div>
 
@@ -117,7 +117,7 @@ Hexagonal Architecture (Ports & Adapters) — core business logic has zero frame
 
 | Role | Permissions |
 |------|------------|
-| 👤 Employee / 员工 | Create/view own reports, submit from text/voice |
+| 👤 Employee / 员工 | Create/view own reports, submit from text/screenshot/invoice |
 | ✅ Dept. Approver / 部门审批人 | Approve reports from own department |
 | 💰 Finance / 财务 | Full-company data, export, payment processing |
 | ⚙️ Admin / 管理员 | User/role/rule management, broadcast messages, AI config, MDM setup |
