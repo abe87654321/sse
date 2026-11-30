@@ -31,6 +31,9 @@ import { errorHandler } from './middleware/error';
 import { buildOpenApiDocument } from './openapi';
 import { processPendingPaymentReceipts } from './services/payment-receipt-verifier';
 import { healthHandler } from './services/health';
+import { logger, requestLogger } from './services/logger';
+import { metricsAccessAllowed, metricsHandler, metricsMiddleware } from './services/metrics';
+import { createRateLimiter } from './middleware/rate-limit';
 import {
   anomalyIntervalMs,
   defaultAnomalyScan,
@@ -65,7 +68,21 @@ if (trustProxy && trustProxy !== '0' && trustProxy !== 'false') {
 app.use(cors());
 app.use(express.json({ limit: '10mb', verify: captureRawBody }));
 app.use(attachRequestId);
+app.use(requestLogger);
+app.use(metricsMiddleware);
 app.use(auditMutations);
+
+if (process.env.RATE_LIMIT_ENABLED !== 'false') {
+  app.use(
+    createRateLimiter({
+      scope: 'global',
+      limit: Number(process.env.RATE_LIMIT_GLOBAL_MAX) || 600,
+      windowMs: Number(process.env.RATE_LIMIT_GLOBAL_WINDOW_MS) || 60_000,
+      keyGenerator: (req) => req.ip || 'unknown',
+      skip: (req) => ['/health', '/healthz', '/metrics'].includes(req.path),
+    }),
+  );
+}
 
 app.use('/auth', authRoutes);
 app.use('/expenses', expenseRoutes);
@@ -105,6 +122,14 @@ app.get('/categories', async (_req, res, next) => {
     const { rows } = await pool.query('SELECT id, name FROM expense_categories ORDER BY name');
     res.json(rows);
   } catch (e) { next(e); }
+});
+
+app.get('/metrics', (req, res, next) => {
+  if (!metricsAccessAllowed(req)) {
+    res.status(401).json({ error: { code: 'UNAUTHORIZED', message: '未授权' } });
+    return;
+  }
+  metricsHandler(req, res).catch(next);
 });
 
 app.get('/health', healthHandler);
@@ -205,7 +230,7 @@ const server = app.listen(PORT, '0.0.0.0', async () => {
       console.error(`[ontology] anomaly scan scheduled every ${anomalyIntervalMs()}ms`);
     }
   }
-  console.log(`[SSE API] 服务启动成功，端口: ${PORT}`);
+  logger.info({ port: PORT }, 'sse_api_started');
   startScheduler();
   processPendingPaymentReceipts().catch((err) => {
     console.warn('[SSE] 打款回单待核对扫描失败:', err);

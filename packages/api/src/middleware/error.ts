@@ -1,4 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
+import { logger } from '../services/logger';
 
 export interface HttpError extends Error {
   status?: number;
@@ -11,7 +12,7 @@ export function errorHandler(
   res: Response,
   _next: NextFunction
 ): void {
-  console.error('[API Error]', err.message, err.stack);
+  logger.error({ err }, 'api_error');
 
   const status = err.status || 500;
   const code = err.code || 'INTERNAL_ERROR';
