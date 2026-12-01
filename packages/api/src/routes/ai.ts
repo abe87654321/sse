@@ -16,6 +16,7 @@ import { loadTestHistory } from '../services/ai-test-history';
 import { createRateLimiter } from '../middleware/rate-limit';
 import { loadCaptureCatalog } from '../services/capture-catalog';
 import { CaptureError, runCapture } from '../services/ai-capture';
+import type { CaptureInput } from '../services/ai-capture';
 
 const router = Router();
 router.use(authMiddleware);
@@ -69,12 +70,32 @@ function handleCaptureUploadError(
   next(err);
 }
 
+function looksLikeImage(buffer: Buffer): boolean {
+  if (!buffer || buffer.length < 4) return false;
+  if (buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47) return true;
+  if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) return true;
+  if (buffer.subarray(0, 3).toString('ascii') === 'GIF') return true;
+  if (
+    buffer.subarray(0, 4).toString('ascii') === 'RIFF'
+    && buffer.subarray(8, 12).toString('ascii') === 'WEBP'
+  ) return true;
+  return false;
+}
+
+function looksLikeInvoice(buffer: Buffer): boolean {
+  if (!buffer || buffer.length < 4) return false;
+  if (buffer.subarray(0, 5).toString('ascii') === '%PDF-') return true;
+  if (buffer[0] === 0x50 && buffer[1] === 0x4b) return true;
+  return false;
+}
+
 function isImageFile(file: Express.Multer.File): boolean {
-  return /^image\//.test(file.mimetype) || /\.(png|jpe?g|webp|gif)$/i.test(file.originalname);
+  const nameOk = /^image\//.test(file.mimetype) || /\.(png|jpe?g|webp|gif)$/i.test(file.originalname);
+  return nameOk && looksLikeImage(file.buffer);
 }
 
 function isInvoiceFile(file: Express.Multer.File): boolean {
-  return /\.(pdf|ofd)$/i.test(file.originalname);
+  return /\.(pdf|ofd)$/i.test(file.originalname) && looksLikeInvoice(file.buffer);
 }
 
 router.get(
@@ -138,7 +159,15 @@ router.post(
       throw new AppError(503, 'AI_CAPTURE_DISABLED', 'AI 采集功能尚未启用');
     }
 
+    const userId = req.user?.userId;
+    if (!userId) throw new AppError(401, 'UNAUTHORIZED', '未登录');
+
     const files = (req.files as Express.Multer.File[] | undefined) ?? [];
+    const totalBytes = files.reduce((sum, file) => sum + file.size, 0);
+    if (totalBytes > 100 * 1024 * 1024) {
+      throw new AppError(413, 'CAPTURE_TOO_LARGE', '文件总量过大');
+    }
+
     const requestedMode = typeof req.body?.mode === 'string' ? req.body.mode : '';
     const mode =
       requestedMode === 'text' || requestedMode === 'image' || requestedMode === 'invoice'
@@ -149,18 +178,22 @@ router.post(
             ? 'invoice'
             : 'text';
 
-    const input = {
-      userId: req.user!.userId,
+    const input: CaptureInput = {
+      userId,
       mode,
       text: typeof req.body?.text === 'string' ? req.body.text : undefined,
       imageBase64: typeof req.body?.image === 'string' ? req.body.image : undefined,
       imageMimeType: files[0]?.mimetype,
-      invoiceFiles: [] as Array<{ buffer: Buffer; fileName: string }>,
-    } as Parameters<typeof runCapture>[0];
+      invoiceFiles: [],
+    };
 
     if (mode === 'text') {
       if (!input.text?.trim()) throw new AppError(400, 'INVALID_PARAMS', '请输入要识别的文字');
     } else if (mode === 'image') {
+      const MAX_IMAGE_BASE64_LENGTH = 14 * 1024 * 1024;
+      if (input.imageBase64 && input.imageBase64.length > MAX_IMAGE_BASE64_LENGTH) {
+        throw new AppError(413, 'CAPTURE_TOO_LARGE', '图片太大');
+      }
       const imageFile = files.find(isImageFile);
       if (files.some((file) => !isImageFile(file))) {
         throw new AppError(400, 'INVALID_PARAMS', '截图识别仅支持图片文件');
@@ -179,9 +212,6 @@ router.post(
       }
       if (invoiceFiles.length !== files.length) {
         throw new AppError(400, 'INVALID_PARAMS', '仅支持 PDF 或 OFD 发票');
-      }
-      if (files.length > 20) {
-        throw new AppError(413, 'CAPTURE_TOO_LARGE', '一次最多上传 20 张发票');
       }
       input.invoiceFiles = invoiceFiles.map((file) => ({
         buffer: file.buffer,

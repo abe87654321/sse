@@ -113,6 +113,19 @@ describe('POST /ai/capture', () => {
     );
   });
 
+  it('runs an image capture from a base64 body', async () => {
+    const response = await fetch(`${url}/ai/capture`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ mode: 'image', image: 'data:image/png;base64,abc' }),
+    });
+    expect(response.status).toBe(200);
+    expect(mockedRunCapture).toHaveBeenCalledWith(
+      expect.objectContaining({ mode: 'image', imageBase64: 'data:image/png;base64,abc' }),
+      expect.anything(),
+    );
+  });
+
   it('rejects a capture without input', async () => {
     const response = await fetch(`${url}/ai/capture`, {
       method: 'POST',
