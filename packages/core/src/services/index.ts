@@ -3,6 +3,7 @@ export { ReportService } from './report-service';
 export { planItemSync } from './item-sync';
 export type { SyncItemInput, SyncItemUpdate, ItemSyncPlan } from './item-sync';
 export { verifyInvoices, aggregateVerificationStatus } from './invoice-verifier';
+export { deriveApprovalRisk } from './approval-risk';
 export type {
   VerifyInvoicesInput,
   VerificationSourceItem,

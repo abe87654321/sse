@@ -19,6 +19,9 @@ export type {
   InvoiceVerificationResult,
   VerifiedInvoiceView,
   InvoiceVerificationSummary,
+  ApprovalRiskLevel,
+  ApprovalRiskReason,
+  ApprovalRisk,
 } from './invoice-verification';
 export type { ApprovalRule, ApprovalChainStep } from './approval-rule';
 export type { ApprovalRecord } from './approval-record';

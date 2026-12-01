@@ -63,3 +63,17 @@ export type InvoiceVerificationSummary = {
   checks: VerificationCheck[];
   invoices: VerifiedInvoiceView[];
 };
+
+export type ApprovalRiskLevel = 'blocked' | 'warning' | 'pass' | 'unverified';
+
+export type ApprovalRiskReason = {
+  code: string;
+  label: string;
+  severity: 'error' | 'warning' | 'info';
+  checkKey?: string;
+};
+
+export type ApprovalRisk = {
+  risk: ApprovalRiskLevel;
+  reasons: ApprovalRiskReason[];
+};
