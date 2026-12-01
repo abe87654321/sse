@@ -12,6 +12,8 @@ export interface ExpenseQuery {
   keyword?: string;
   page?: number;
   pageSize?: number;
+  sortBy?: 'createdAt' | 'amount';
+  sortOrder?: 'asc' | 'desc';
 }
 
 export interface IExpenseRepo {
