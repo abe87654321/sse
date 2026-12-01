@@ -18,6 +18,7 @@ export { PgReportSnapshotRepo } from './pg-report-snapshot-repo';
 export { PgVerificationHistoryRepo } from './pg-verification-history-repo';
 export { PgAiRunRepo } from './pg-ai-run-repo';
 export { PgCategoryAliasRepo } from './pg-category-alias-repo';
+export { PgExpensePolicyRepo } from './pg-expense-policy-repo';
 export type {
   AuditActorType,
   AuditEvent,
