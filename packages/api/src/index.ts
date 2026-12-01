@@ -26,7 +26,7 @@ import { serviceTokenAuth } from './middleware/service-auth';
 import { captureRawBody, serviceSignatureAuth } from './middleware/service-signature';
 import { attachRequestId, auditMutations } from './services/audit';
 import { setPrincipalLoader } from '@sse/auth';
-import { PgApproverAssignmentRepo } from '@sse/db';
+import { PgAiRunRepo, PgApproverAssignmentRepo } from '@sse/db';
 import { errorHandler } from './middleware/error';
 import { buildOpenApiDocument } from './openapi';
 import { processPendingPaymentReceipts } from './services/payment-receipt-verifier';
@@ -34,6 +34,7 @@ import { healthHandler } from './services/health';
 import { logger, requestLogger } from './services/logger';
 import { metricsAccessAllowed, metricsHandler, metricsMiddleware } from './services/metrics';
 import { createRateLimiter } from './middleware/rate-limit';
+import { createAiRunRetention } from './services/ai-run-retention';
 import {
   anomalyIntervalMs,
   defaultAnomalyScan,
@@ -148,6 +149,7 @@ app.use(errorHandler);
 let schedulerInstance: { start: () => void; stop: () => void } | null = null;
 let paymentReceiptTimer: NodeJS.Timeout | null = null;
 let anomalyTimer: NodeJS.Timeout | null = null;
+let aiRunRetention: ReturnType<typeof createAiRunRetention> | null = null;
 
 async function startScheduler() {
   try {
@@ -178,6 +180,10 @@ async function shutdown(server: Server) {
   if (anomalyTimer) {
     clearInterval(anomalyTimer);
     anomalyTimer = null;
+  }
+  if (aiRunRetention) {
+    aiRunRetention.stop();
+    aiRunRetention = null;
   }
   try {
     const { stopOntologyProjector } = await import('./services/ontology-projector');
@@ -232,6 +238,12 @@ const server = app.listen(PORT, '0.0.0.0', async () => {
   }
   logger.info({ port: PORT }, 'sse_api_started');
   startScheduler();
+  const aiRunRepo = new PgAiRunRepo();
+  aiRunRetention = createAiRunRetention({
+    pruneOlderThan: (days) => aiRunRepo.pruneOlderThan(days),
+    logger,
+  });
+  aiRunRetention.start();
   processPendingPaymentReceipts().catch((err) => {
     console.warn('[SSE] 打款回单待核对扫描失败:', err);
   });
