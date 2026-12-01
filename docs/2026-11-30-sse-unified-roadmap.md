@@ -16,7 +16,7 @@
 | 阶段 | 状态 | 说明 |
 |---|---|---|
 | Stage A（A1/A2a/A2b） | ✅ 已完成，已合并并推送 `master` | 限流/日志/指标 + `GET /ai/status` + 前端状态徽标/引导 + README 修正。过程记录：`docs/2026-11-30-sse-process.md` |
-| Stage B（Phase 1 + 1.5） | ⏳ 下一步 | capture / 动态类别 / ai_runs / 评测基线 |
+| Stage B（B1–B4） | ✅ 代码已完成（分支 `feat/stage-b-capture-eval`，待合并/部署） | capture / 动态类别 / `ai_runs` / 评测基线 / 员工列表筛选。过程记录：`docs/2026-12-01-sse-process.md`；真实评测数据集待运营补齐 |
 | Stage C / D | 待开始 | 见下方阶段定义 |
 
 ---
@@ -75,6 +75,8 @@
 **退出标准**
 - 新用户 3 分钟完成首单；未知类别不静默落“其他”。
 - 评测基线报告可复现：金额/日期 ≥ 95%、类别 Top-3 ≥ 90%、发票号码 ≥ 95%。**未达标不进入 Stage D 的助手。**
+
+> **执行顺序：** B2（迁移/仓储/保留）→ B1（capture/类别/确认单）→ B3（评测）；B4 可与 B1 并行。
 
 ### Stage C：Phase 2（审一单 + 政策 + 闭环）
 
@@ -147,13 +149,13 @@
 
 ## 6. 迁移编号与待决决策
 
-**当前最新迁移：`029_mcp_api_key_hashing.sql`。**
+**仓库最新迁移：`030_ai_intelligence.sql`（Stage B2 新增，部署时需执行）。**
 
-| 计划迁移 | 阶段 | 内容 |
-|---|---|---|
-| `030_ai_intelligence.sql` | B2 | `ai_runs` / `ai_feedback` / `expense_category_aliases` |
-| `031_expense_policies.sql` | C3 | `expense_policies` |
-| `032_payment_audit_restrict.sql` | C5 | 付款审计删除硬化 |
+| 迁移 | 阶段 | 内容 | 状态 |
+|---|---|---|---|
+| `030_ai_intelligence.sql` | B2 | `ai_runs` / `ai_feedback` / `expense_category_aliases` / `expense_categories.parent_id` | ✅ 已新增，待部署执行 |
+| `031_expense_policies.sql` | C3 | `expense_policies` | 待编写 |
+| `032_payment_audit_restrict.sql` | C5 | 付款审计删除硬化 | 待编写 |
 
 > 编号以合并时最新为准；不得修改已应用的迁移文件。
 
@@ -177,9 +179,10 @@
 |---|---|
 | `2026-11-30-stage-a1-platform-foundation.md` | ✅ 已实现并合并 master（API 291 tests） |
 | `2026-11-30-stage-a2a-ai-capability-status.md` | ✅ A2a 后端 + A2b 前端 + README，已合并 master（API 291 / Web 147 tests） |
-| `stage-b1-capture.md` | 待编写 |
-| `stage-b2-ai-runs.md` | 待编写 |
-| `stage-b3-eval-baseline.md` | 待编写 |
+| `2026-11-30-stage-b2-ai-runs.md` | ✅ 已实现（分支 `feat/stage-b-capture-eval`）：迁移 030 + 仓储 + 反馈 + 保留任务 |
+| `2026-11-30-stage-b1-capture.md` | ✅ 已实现：capture API + 动态类别 + 确认单 UI（flag 默认 off） |
+| `2026-11-30-stage-b3-eval-baseline.md` | ✅ 工具已实现；⏳ 真实数据集基线待跑（硬 gate 未判定） |
+| `2026-11-30-stage-b4-expense-list.md` | ✅ 已实现：员工列表筛选/排序/分页 |
 | `stage-c1-auto-verification-risk.md` | 待编写 |
 | `stage-c2-approval-batch.md` | 待编写 |
 | `stage-c3-expense-policies.md` | 待编写 |
