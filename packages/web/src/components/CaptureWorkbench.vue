@@ -95,9 +95,10 @@ const entries: Array<{ mode: CaptureMode; label: string; icon: string; feature: 
   { mode: 'invoice', label: '传发票', icon: '🧾', feature: 'captureInvoice' },
 ]
 
-const activeFeatures = computed<AiStatus['features'] | null>(
-  () => props.features ?? aiStore.status?.features ?? null,
-)
+const activeFeatures = computed<AiStatus['features'] | null>(() => {
+  if (props.features !== undefined) return props.features
+  return aiStore.status?.features ?? null
+})
 
 function featureOn(feature: AiFeature): boolean {
   if (!activeFeatures.value) return true

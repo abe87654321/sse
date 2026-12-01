@@ -61,7 +61,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import ConfidenceChip from './ConfidenceChip.vue'
 import type { CaptureItem, CaptureResult } from '../types/ai-capture'
 
@@ -78,6 +78,13 @@ const emit = defineEmits<{
   }]
   cancel: []
 }>()
+
+function onKeydown(event: KeyboardEvent) {
+  if (props.open && event.key === 'Escape') emit('cancel')
+}
+
+onMounted(() => document.addEventListener('keydown', onKeydown))
+onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown))
 
 interface Row {
   categoryId: string
@@ -100,10 +107,19 @@ function resetFromResult() {
   }))
 }
 
+const activeRunId = ref<string | null>(null)
+
 watch(
-  () => [props.open, props.result] as const,
-  () => {
-    if (props.open) resetFromResult()
+  () => [props.open, props.result?.runId ?? null] as const,
+  ([open, runId]) => {
+    if (!open) {
+      activeRunId.value = null
+      return
+    }
+    if (activeRunId.value !== runId || rows.value.length === 0) {
+      resetFromResult()
+      activeRunId.value = runId
+    }
   },
   { immediate: true },
 )
