@@ -4,6 +4,8 @@ export { planItemSync } from './item-sync';
 export type { SyncItemInput, SyncItemUpdate, ItemSyncPlan } from './item-sync';
 export { verifyInvoices, aggregateVerificationStatus } from './invoice-verifier';
 export { deriveApprovalRisk } from './approval-risk';
+export { deriveApprovalListRisk } from './approval-list-risk';
+export type { ApprovalListRiskInput } from './approval-list-risk';
 export type {
   VerifyInvoicesInput,
   VerificationSourceItem,
