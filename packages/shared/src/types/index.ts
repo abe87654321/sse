@@ -50,3 +50,14 @@ export type {
   VerificationRun,
   VerificationHistoryResponse,
 } from './verification-history';
+export type {
+  AiRunKind,
+  AiRunStatus,
+  AiRun,
+  RecordAiRunInput,
+  AiFeedbackField,
+  AiFeedback,
+  RecordAiFeedbackInput,
+  CategoryAliasSource,
+  ExpenseCategoryAlias,
+} from './ai-intelligence';
