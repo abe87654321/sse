@@ -23,6 +23,16 @@ export type {
   ApprovalRiskReason,
   ApprovalRisk,
 } from './invoice-verification';
+export type {
+  PolicyScope,
+  PolicyRuleType,
+  PolicySeverity,
+  PolicyCheckStatus,
+  ExpensePolicy,
+  PolicyCheck,
+  PolicyVersionRef,
+  PolicyCheckResult,
+} from './expense-policy';
 export type { ApprovalRule, ApprovalChainStep } from './approval-rule';
 export type {
   ApprovalRecord,
