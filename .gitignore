@@ -9,3 +9,9 @@ ai-test-history.json
 ai-test-history.json.tmp
 packages/web/public/architecture.html
 packages/web/public/documents/
+
+# AI evaluation real data and generated reports
+packages/ai/eval/datasets/text.jsonl
+packages/ai/eval/datasets/invoices.jsonl
+packages/ai/eval/fixtures/
+packages/ai/eval/reports/

@@ -1,0 +1,2 @@
+{"id":"inv-1","file":"fixtures/taxi-001.pdf","expected":{"invoiceNo":"12345678","invoiceCode":"033001900111","buyerTaxId":"91330100MA2XXXXX1A","totalAmount":85,"invoiceDate":"2026-11-29","sellerName":"某出租车公司"}}
+{"id":"inv-2","file":"fixtures/vat-001.pdf","expected":{"invoiceNo":"87654321","invoiceCode":"033001900112","buyerTaxId":"91330100MA2XXXXX1A","totalAmount":600,"invoiceDate":"2026-11-20","sellerName":"某酒店"}}

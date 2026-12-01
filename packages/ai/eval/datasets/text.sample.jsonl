@@ -1,0 +1,4 @@
+{"id":"t1","input":"11月29日打车去机场85元，酒店两晚600元","expected":[{"category":"交通","acceptableCategories":["交通"],"amount":85,"date":"2026-11-29","descriptionContains":"机场"},{"category":"住宿","acceptableCategories":["住宿"],"amount":600,"date":"2026-11-29","descriptionContains":"酒店"}]}
+{"id":"t2","input":"11月28日客户聚餐 320，买了打印纸 45","expected":[{"category":"招待","acceptableCategories":["招待","餐饮"],"amount":320,"date":"2026-11-28"},{"category":"办公用品","acceptableCategories":["办公用品"],"amount":45,"date":"2026-11-28"}]}
+{"id":"t3","input":"11月27日地铁 6 元","expected":[{"category":"交通","acceptableCategories":["交通"],"amount":6,"date":"2026-11-27"}]}
+{"id":"t4","input":"11月26日宠物寄养 200 元","expected":[{"category":"宠物寄养","acceptableCategories":["宠物寄养","其他"],"amount":200,"date":"2026-11-26"}]}
