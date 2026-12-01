@@ -59,4 +59,11 @@ describe('formatMarkdown', () => {
     expect(markdown).toContain('| amount | 1/1 | 100.0% |');
     expect(markdown).toContain('PASS');
   });
+
+  it('escapes markdown table cells in failures', () => {
+    const markdown = formatMarkdown(
+      buildReport({ ...base, failures: [{ caseId: 'a|b', fields: ['amount'] }] }),
+    );
+    expect(markdown).toContain('a\\|b');
+  });
 });

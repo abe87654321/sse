@@ -119,6 +119,18 @@ describe('scoreInvoiceCase', () => {
     });
   });
 
+  it('compares sellerName ignoring whitespace and case', () => {
+    const score = scoreInvoiceCase(
+      {
+        id: 'i2',
+        file: 'a.pdf',
+        expected: { sellerName: '某 公司' },
+      },
+      { sellerName: '某公司', status: 'verified' },
+    );
+    expect(score.sellerName).toBe(true);
+  });
+
   it('normalizes the duplicate key as code + number, falling back to number', () => {
     expect(normalizeInvoiceKey({ invoiceCode: 'A1', invoiceNo: 'B2' })).toBe('A1B2');
     expect(normalizeInvoiceKey({ invoiceNo: 'B2' })).toBe('B2');

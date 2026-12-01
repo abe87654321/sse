@@ -80,6 +80,10 @@ export function normalizeInvoiceKey(input: {
   return `${code}${number}`;
 }
 
+function normalizedText(value?: string): string {
+  return String(value ?? '').replace(/\s+/g, '').toLowerCase();
+}
+
 function normalizedEquals(expected?: string, actual?: string): boolean {
   if (!expected) return true;
   const normalize = (value?: string) =>
@@ -103,7 +107,9 @@ export function scoreInvoiceCase(
       expected.totalAmount === undefined ||
       amountMatches(expected.totalAmount, ocr.totalAmount),
     date: !expected.invoiceDate || expected.invoiceDate === ocr.invoiceDate,
-    sellerName: !expected.sellerName || expected.sellerName === ocr.sellerName,
+    sellerName:
+      !expected.sellerName ||
+      normalizedText(expected.sellerName) === normalizedText(ocr.sellerName),
   };
 }
 

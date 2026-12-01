@@ -48,11 +48,19 @@ function percent(accuracy: number): string {
   return `${(accuracy * 100).toFixed(1)}%`;
 }
 
+function escapeCell(value: unknown): string {
+  return String(value ?? '')
+    .replace(/\\/g, '\\\\')
+    .replace(/\|/g, '\\|')
+    .replace(/`/g, '\\`')
+    .replace(/\r?\n/g, ' ');
+}
+
 export function formatMarkdown(report: EvalReport): string {
   const rows = Object.entries(report.metrics)
     .map(
       ([name, metric]) =>
-        `| ${name} | ${metric.correct}/${metric.total} | ${percent(metric.accuracy)} |`,
+        `| ${escapeCell(name)} | ${metric.correct}/${metric.total} | ${percent(metric.accuracy)} |`,
     )
     .join('\n');
 
@@ -60,7 +68,10 @@ export function formatMarkdown(report: EvalReport): string {
     report.failures.length === 0
       ? '_None_'
       : report.failures
-          .map((failure) => `| ${failure.caseId} | ${failure.fields.join(', ')} |`)
+          .map(
+            (failure) =>
+              `| ${escapeCell(failure.caseId)} | ${escapeCell(failure.fields.join(', '))} |`,
+          )
           .join('\n');
 
   return `# AI Evaluation Report (${report.mode})
