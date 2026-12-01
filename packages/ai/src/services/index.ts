@@ -9,3 +9,5 @@ export {
   trimWhiteBorder,
 } from './document-image';
 export type { OcrImage, TrimBox } from './document-image';
+export { FillOutputError, parseFillOutput } from './fill-output';
+export type { ExtractedExpenseItem, FillOutputErrorCode } from './fill-output';
