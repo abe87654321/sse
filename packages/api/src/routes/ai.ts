@@ -6,12 +6,16 @@ import { AppError } from '../middleware/error';
 import {
   createFillProvider,
   createOCREngine,
+  createVisionFillProvider,
   getSmartFillEngine,
   getSmartFillVisionEngine,
   loadAiConfig,
 } from '../services/ai-engines';
 import { buildAiStatus } from '../services/ai-status';
 import { loadTestHistory } from '../services/ai-test-history';
+import { createRateLimiter } from '../middleware/rate-limit';
+import { loadCaptureCatalog } from '../services/capture-catalog';
+import { CaptureError, runCapture } from '../services/ai-capture';
 
 const router = Router();
 router.use(authMiddleware);
@@ -39,6 +43,39 @@ function ocrToExpenseItems(ocr: any) {
 }
 
 const uploadMemory = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
+
+const captureUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 20 * 1024 * 1024, files: 20 },
+});
+
+const captureRateLimiter = createRateLimiter({
+  scope: 'ai-capture',
+  limit: 20,
+  windowMs: 60 * 60 * 1000,
+  keyGenerator: (req) => req.user?.userId || req.ip || 'unknown',
+});
+
+function handleCaptureUploadError(
+  err: any,
+  _req: Request,
+  _res: Response,
+  next: NextFunction,
+): void {
+  if (err?.code === 'LIMIT_FILE_SIZE' || err?.code === 'LIMIT_FILE_COUNT') {
+    next(new AppError(413, 'CAPTURE_TOO_LARGE', '文件太大或数量过多'));
+    return;
+  }
+  next(err);
+}
+
+function isImageFile(file: Express.Multer.File): boolean {
+  return /^image\//.test(file.mimetype) || /\.(png|jpe?g|webp|gif)$/i.test(file.originalname);
+}
+
+function isInvoiceFile(file: Express.Multer.File): boolean {
+  return /\.(pdf|ofd)$/i.test(file.originalname);
+}
 
 router.get(
   '/status',
@@ -88,6 +125,113 @@ router.post(
     }
 
     res.status(201).json(feedback);
+  }),
+);
+
+router.post(
+  '/capture',
+  captureRateLimiter,
+  captureUpload.any(),
+  handleCaptureUploadError,
+  asyncWrap(async (req, res) => {
+    if (process.env.AI_CAPTURE_V2 !== 'true') {
+      throw new AppError(503, 'AI_CAPTURE_DISABLED', 'AI 采集功能尚未启用');
+    }
+
+    const files = (req.files as Express.Multer.File[] | undefined) ?? [];
+    const requestedMode = typeof req.body?.mode === 'string' ? req.body.mode : '';
+    const mode =
+      requestedMode === 'text' || requestedMode === 'image' || requestedMode === 'invoice'
+        ? requestedMode
+        : files.some(isImageFile)
+          ? 'image'
+          : files.length > 0
+            ? 'invoice'
+            : 'text';
+
+    const input = {
+      userId: req.user!.userId,
+      mode,
+      text: typeof req.body?.text === 'string' ? req.body.text : undefined,
+      imageBase64: typeof req.body?.image === 'string' ? req.body.image : undefined,
+      imageMimeType: files[0]?.mimetype,
+      invoiceFiles: [] as Array<{ buffer: Buffer; fileName: string }>,
+    } as Parameters<typeof runCapture>[0];
+
+    if (mode === 'text') {
+      if (!input.text?.trim()) throw new AppError(400, 'INVALID_PARAMS', '请输入要识别的文字');
+    } else if (mode === 'image') {
+      const imageFile = files.find(isImageFile);
+      if (files.some((file) => !isImageFile(file))) {
+        throw new AppError(400, 'INVALID_PARAMS', '截图识别仅支持图片文件');
+      }
+      if (!imageFile && !input.imageBase64) {
+        throw new AppError(400, 'INVALID_PARAMS', '请上传或粘贴图片');
+      }
+      if (imageFile) {
+        input.imageBase64 = imageFile.buffer.toString('base64');
+        input.imageMimeType = imageFile.mimetype;
+      }
+    } else {
+      const invoiceFiles = files.filter(isInvoiceFile);
+      if (invoiceFiles.length === 0) {
+        throw new AppError(400, 'INVALID_PARAMS', '请上传 PDF 或 OFD 发票');
+      }
+      if (invoiceFiles.length !== files.length) {
+        throw new AppError(400, 'INVALID_PARAMS', '仅支持 PDF 或 OFD 发票');
+      }
+      if (files.length > 20) {
+        throw new AppError(413, 'CAPTURE_TOO_LARGE', '一次最多上传 20 张发票');
+      }
+      input.invoiceFiles = invoiceFiles.map((file) => ({
+        buffer: file.buffer,
+        fileName: file.originalname,
+      }));
+    }
+
+    const config = loadAiConfig();
+    const fillProvider = createFillProvider(config);
+    const visionProvider = createVisionFillProvider(config);
+    const ocrEngine = createOCREngine(config);
+
+    const engines = {
+      fill: fillProvider
+        ? {
+            model: config.fillEngine.model,
+            analyzeText: (text: string, prompt: string) => fillProvider.analyzeText(text, prompt),
+          }
+        : undefined,
+      vision: visionProvider
+        ? {
+            model: config.visionEngine.model,
+            analyzeImage: (base64: string, prompt: string, mimeType: string) =>
+              visionProvider.analyzeImage(base64, prompt, mimeType),
+          }
+        : undefined,
+      invoice: ocrEngine
+        ? {
+            engine: config.ocrEngine.provider,
+            parseInvoice: (buffer: Buffer, fileName: string) =>
+              ocrEngine.parseInvoice(buffer, fileName),
+          }
+        : undefined,
+    };
+
+    const runRepo = new PgAiRunRepo();
+    try {
+      const result = await runCapture(input, {
+        catalog: await loadCaptureCatalog(),
+        engines,
+        recordRun: (runInput) => runRepo.record(runInput),
+        companyTaxId: process.env.COMPANY_TAX_ID,
+      });
+      res.json(result);
+    } catch (error) {
+      if (error instanceof CaptureError) {
+        throw new AppError(error.status, error.code, error.message);
+      }
+      throw error;
+    }
   }),
 );
 
