@@ -24,7 +24,15 @@ export type {
   ApprovalRisk,
 } from './invoice-verification';
 export type { ApprovalRule, ApprovalChainStep } from './approval-rule';
-export type { ApprovalRecord } from './approval-record';
+export type {
+  ApprovalRecord,
+  ApprovalListRisk,
+  PendingApproval,
+  ApprovalBatchAction,
+  ApprovalBatchRequest,
+  ApprovalBatchResult,
+  ApprovalBatchResponse,
+} from './approval-record';
 export type { NotificationLog } from './notification-log';
 export type { ReasoningRule } from './reasoning-rule';
 export * from './notification-delivery';
