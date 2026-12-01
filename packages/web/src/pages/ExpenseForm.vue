@@ -287,11 +287,28 @@
         @verify="runVerification"
       />
 
+      <div v-if="verification || serverChecks.length" class="verification-bar" data-test="verification-bar">
+        <VerificationBadge :risk="verificationRisk" :count="verificationBadgeCount" />
+        <span v-if="verificationRisk === 'blocked'" class="verification-hint">
+          存在阻断性差异，请修改后再提交
+        </span>
+        <span v-else-if="verificationRisk === 'warning'" class="verification-hint">
+          {{ warningCount }} 项提醒，提交后审批人可见
+        </span>
+        <VerificationDiff v-if="diffChecks.length" :checks="diffChecks" data-test="verification-diff" />
+      </div>
+
       <div v-if="error" class="error-msg">{{ error }}</div>
 
       <div class="form-footer">
         <button class="btn-secondary" @click="handleSave" :disabled="saving">保存草稿</button>
-        <button class="btn-primary" @click="handleSubmit" :disabled="saving">{{ saving ? '提交中...' : '提交审批' }}</button>
+        <button
+          class="btn-primary"
+          data-test="submit-expense"
+          @click="handleSubmit"
+          :disabled="saving || verificationRisk === 'blocked'"
+          :title="verificationRisk === 'blocked' ? '存在阻断性差异，请先修改' : ''"
+        >{{ saving ? '提交中...' : '提交审批' }}</button>
       </div>
       <AiSetupGuide :open="aiGuideOpen" :status="aiStore.status" @close="aiGuideOpen = false" />
     </div>
@@ -314,6 +331,8 @@ import AiStatusBadge from '../components/AiStatusBadge.vue'
 import AiSetupGuide from '../components/AiSetupGuide.vue'
 import CaptureWorkbench from '../components/CaptureWorkbench.vue'
 import CaptureReviewSheet from '../components/CaptureReviewSheet.vue'
+import VerificationBadge from '../components/VerificationBadge.vue'
+import VerificationDiff from '../components/VerificationDiff.vue'
 import type { CaptureResult } from '../types/ai-capture'
 import { useAiStore } from '../stores/ai'
 import { isAiFeatureEnabled, type AiFeature } from '../utils/ai-status'
@@ -336,8 +355,10 @@ const error = ref('')
 const expenseId = ref<string | null>(null)
 const verification = ref<any>(null)
 const verifying = ref(false)
+const serverChecks = ref<any[]>([])
 const draftRestored = ref(false)
 let draftTimer: ReturnType<typeof setTimeout> | null = null
+let verifyTimer: ReturnType<typeof setTimeout> | null = null
 let draftReady = false
 
 const showAI = ref(false)
@@ -488,6 +509,41 @@ const panelInvoices = computed(() =>
 )
 
 const canVerify = computed(() => !!expenseId.value && panelInvoices.value.length > 0)
+
+const verificationRisk = computed<'blocked' | 'warning' | 'pass' | 'unverified' | undefined>(() => {
+  const summary = verification.value
+  if (!summary) return undefined
+  if (summary.risk) return summary.risk
+  switch (summary.status) {
+    case 'warning': return 'warning'
+    case 'unverified':
+    case 'error': return 'unverified'
+    case 'pass':
+    case 'no_invoices': return 'pass'
+    default: return undefined
+  }
+})
+
+const diffChecks = computed<any[]>(() => {
+  if (serverChecks.value.length) return serverChecks.value
+  const summary = verification.value
+  if (!summary) return []
+  const all = [...(summary.checks || [])]
+  for (const invoice of summary.invoices || []) {
+    all.push(...(invoice.checks || []))
+  }
+  return all.filter((check: any) => check.ok === false && check.severity !== 'info')
+})
+
+const warningCount = computed(() =>
+  diffChecks.value.filter((check: any) => check.severity !== 'error' && check.key !== 'duplicate').length
+)
+const blockedCount = computed(() =>
+  diffChecks.value.filter((check: any) => check.severity === 'error' || check.key === 'duplicate').length
+)
+const verificationBadgeCount = computed(() =>
+  verificationRisk.value === 'blocked' ? (blockedCount.value || 1) : warningCount.value
+)
 
 function handlePaste(e: ClipboardEvent) {
   if (aiTab.value !== 'image') return
@@ -796,7 +852,15 @@ function handleBeforeUnload(event: BeforeUnloadEvent) {
   event.returnValue = ''
 }
 
+function scheduleItemVerification() {
+  if (!draftReady || saving.value) return
+  if (!expenseId.value || panelInvoices.value.length === 0) return
+  if (verifyTimer) clearTimeout(verifyTimer)
+  verifyTimer = setTimeout(() => { void runVerification(false, 'items_updated') }, 1000)
+}
+
 watch(form, scheduleDraftSave, { deep: true })
+watch(form, scheduleItemVerification, { deep: true })
 watch(aiTab, scheduleDraftSave)
 
 onBeforeUnmount(() => {
@@ -804,6 +868,10 @@ onBeforeUnmount(() => {
   if (draftTimer) {
     clearTimeout(draftTimer)
     draftTimer = null
+  }
+  if (verifyTimer) {
+    clearTimeout(verifyTimer)
+    verifyTimer = null
   }
 })
 
@@ -938,6 +1006,7 @@ async function uploadInvoiceFile(item: FormItem, file: File): Promise<boolean> {
     item.uploadedInvoice = { ...res.data, _expenseId: expenseId.value, _itemId: item.id }
     item.pendingInvoiceFile = undefined
     resetLocalVerification()
+    if (!saving.value) void runVerification(false, 'invoice_uploaded')
     return true
   } catch (e: any) {
     item.pendingInvoiceFile = file
@@ -979,7 +1048,7 @@ async function reloadItemIds(reportId: string) {
   syncItemIds(res.data.items || [])
 }
 
-async function runVerification(force = false) {
+async function runVerification(force = false, cause?: 'invoice_uploaded' | 'items_updated') {
   if (!expenseId.value) {
     error.value = '请先保存草稿后再进行 AI 核对'
     return
@@ -987,8 +1056,13 @@ async function runVerification(force = false) {
   verifying.value = true
   error.value = ''
   try {
-    const res = await api.post(`/expenses/${expenseId.value}/verify`, { force }, { timeout: 180000 })
+    const res = await api.post(
+      `/expenses/${expenseId.value}/verify`,
+      { force, ...(cause ? { cause } : {}) },
+      { timeout: 180000 },
+    )
     verification.value = res.data
+    serverChecks.value = []
   } catch (e: any) {
     error.value = e?.response?.data?.error?.message || e?.message || 'AI 核对失败'
   } finally {
@@ -1047,6 +1121,9 @@ async function handleSave() {
     }
     resetLocalVerification()
     await uploadPendingInvoices()
+    if (expenseId.value && panelInvoices.value.length > 0) {
+      void runVerification(false)
+    }
     clearDraftAfterSave()
   } catch (e: any) {
     error.value = e?.response?.data?.error?.message || e?.message || '保存失败'
@@ -1057,6 +1134,7 @@ async function handleSave() {
 
 async function handleSubmit() {
   error.value = ''
+  serverChecks.value = []
   if (!form.title.trim()) { error.value = '请输入标题'; return }
 
   const validItems = form.items.filter(i => i.categoryId && i.amount > 0)
@@ -1106,7 +1184,15 @@ async function handleSubmit() {
     clearDraftAfterSave()
     router.push('/expenses')
   } catch (e: any) {
-    error.value = e?.response?.data?.error?.message || e?.message || '提交失败'
+    const err = e?.response?.data?.error
+    if (e?.response?.status === 409 && err?.code === 'VERIFICATION_BLOCKED') {
+      const details = err.details || {}
+      serverChecks.value = details.checks || []
+      if (details.verificationSummary) verification.value = details.verificationSummary
+      error.value = err.message || '存在阻断性差异，请先处理'
+      return
+    }
+    error.value = err?.message || e?.message || '提交失败'
   } finally {
     saving.value = false
   }
@@ -1210,6 +1296,17 @@ async function handleSubmit() {
   border-radius: var(--radius-sm);
   font-size: 0.875rem;
 }
+
+.verification-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 16px;
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-sm);
+  background: var(--bg-card);
+}
+.verification-hint { font-size: 0.82rem; color: var(--text-secondary); }
 
 /* AI Card */
 .ai-card { border: 1px dashed var(--accent-orange); background: var(--accent-orange-bg); }

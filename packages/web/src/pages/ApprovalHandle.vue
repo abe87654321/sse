@@ -25,16 +25,24 @@
       </div>
     </div>
     <div v-if="showAckDialog" class="reject-overlay" @click.self="showAckDialog = false">
-      <div class="reject-dialog">
-        <h3>AI 核对提示</h3>
+      <div class="reject-dialog" data-test="ack-dialog">
+        <h3>{{ ackBlocked ? '核对阻断' : 'AI 核对提示' }}</h3>
         <p class="ack-text">{{ ackMessage }}</p>
-        <label class="ack-check">
+        <VerificationDiff v-if="ackChecks.length" :checks="ackChecks" data-test="ack-diff" />
+        <label v-if="!ackBlocked" class="ack-check">
           <input type="checkbox" v-model="ackChecked" />
           我已核对 AI 核对差异并确认继续审批
         </label>
         <div class="reject-actions">
-          <button class="btn-secondary btn-sm" @click="showAckDialog = false">取消</button>
-          <button class="btn-primary btn-sm" :disabled="!ackChecked || acting" @click="submitApprove(true)">
+          <button class="btn-secondary btn-sm" @click="showAckDialog = false">
+            {{ ackBlocked ? '关闭' : '取消' }}
+          </button>
+          <button
+            v-if="!ackBlocked"
+            class="btn-primary btn-sm"
+            :disabled="!ackChecked || acting"
+            @click="submitApprove(true)"
+          >
             确认审批通过
           </button>
         </div>
@@ -163,6 +171,7 @@ import { useRoute, useRouter } from 'vue-router'
 import api from '../api/index'
 import ApprovalTimeline from '../components/ApprovalTimeline.vue'
 import InvoiceVerificationPanel from '../components/InvoiceVerificationPanel.vue'
+import VerificationDiff from '../components/VerificationDiff.vue'
 import PaymentDialog from '../components/PaymentDialog.vue'
 import { apiErrorMessage, downloadFile } from '../utils/download'
 
@@ -187,6 +196,8 @@ const verifying = ref(false)
 const showAckDialog = ref(false)
 const ackChecked = ref(false)
 const ackMessage = ref('')
+const ackChecks = ref<any[]>([])
+const ackBlocked = ref(false)
 const showPayDialog = ref(false)
 
 function formatDate(dateStr?: string) {
@@ -228,11 +239,34 @@ async function runVerification(force = false) {
   }
 }
 
+function verificationChecks() {
+  const summary = verification.value
+  const all: any[] = []
+  if (summary) {
+    all.push(...(summary.checks || []))
+    for (const invoice of summary.invoices || []) all.push(...(invoice.checks || []))
+  }
+  for (const invoice of report.value?.invoices || []) {
+    all.push(...(invoice.verificationResult?.checks || []))
+  }
+  return all.filter((check: any) => check.ok === false && check.severity !== 'info')
+}
+
 async function handleApprove() {
-  const status = verification.value?.status
-  if (status === 'warning' || status === 'unverified' || status === 'error') {
+  const risk = verification.value?.risk
+  if (risk === 'blocked') {
+    ackChecks.value = verificationChecks()
+    ackBlocked.value = true
     ackChecked.value = false
-    ackMessage.value = verification.value?.summary || '该报销单存在核对差异或尚未核对'
+    ackMessage.value = verification.value?.summary || '存在阻断性核对差异，需驳回或联系管理员复核'
+    showAckDialog.value = true
+    return
+  }
+  if (risk === 'warning') {
+    ackChecks.value = verificationChecks()
+    ackBlocked.value = false
+    ackChecked.value = false
+    ackMessage.value = verification.value?.summary || '该报销单存在核对差异'
     showAckDialog.value = true
     return
   }
@@ -244,11 +278,16 @@ async function submitApprove(acknowledgeVerification: boolean) {
   try {
     await api.post(`/approvals/${route.params.reportId}/approve`, { acknowledgeVerification })
     showAckDialog.value = false
+    ackChecks.value = []
+    ackBlocked.value = false
     router.replace('/approvals')
   } catch (e: any) {
     if (e?.response?.status === 409) {
+      const error = e.response.data?.error
       ackChecked.value = false
-      ackMessage.value = e.response.data?.error?.message || '该报销单存在核对差异或尚未核对'
+      ackMessage.value = error?.message || '该报销单存在核对差异'
+      ackChecks.value = error?.details?.checks || []
+      ackBlocked.value = error?.code === 'VERIFICATION_BLOCKED'
       showAckDialog.value = true
       return
     }

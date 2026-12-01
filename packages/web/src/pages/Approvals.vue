@@ -7,16 +7,22 @@
     <div v-if="message" class="toast" :class="`toast-${messageType}`">{{ message }}</div>
 
     <div v-if="ackDialogItem" class="ack-overlay" @click.self="cancelAck">
-      <div class="ack-dialog">
-        <h3>AI 核对提示</h3>
+      <div class="ack-dialog" data-test="ack-dialog">
+        <h3>{{ ackBlocked ? '核对阻断' : 'AI 核对提示' }}</h3>
         <p class="ack-text">{{ ackMessage }}</p>
-        <label class="ack-check">
+        <VerificationDiff v-if="ackChecks.length" :checks="ackChecks" data-test="ack-diff" />
+        <label v-if="!ackBlocked" class="ack-check">
           <input type="checkbox" v-model="ackChecked" />
           我已核对 AI 核对差异并确认继续审批
         </label>
         <div class="ack-actions">
-          <button class="btn-secondary btn-sm" @click="cancelAck">取消</button>
-          <button class="btn-primary btn-sm" :disabled="!ackChecked || !!acting" @click="confirmApprove">
+          <button class="btn-secondary btn-sm" @click="cancelAck">{{ ackBlocked ? '关闭' : '取消' }}</button>
+          <button
+            v-if="!ackBlocked"
+            class="btn-primary btn-sm"
+            :disabled="!ackChecked || !!acting"
+            @click="confirmApprove"
+          >
             确认审批通过
           </button>
         </div>
@@ -85,6 +91,7 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
 import api from '../api/index'
+import VerificationDiff from '../components/VerificationDiff.vue'
 
 interface ApprovalItem {
   id: string
@@ -121,6 +128,8 @@ let messageTimer: ReturnType<typeof setTimeout> | null = null
 const ackDialogItem = ref<ApprovalItem | null>(null)
 const ackChecked = ref(false)
 const ackMessage = ref('')
+const ackChecks = ref<any[]>([])
+const ackBlocked = ref(false)
 
 function errorMessage(err: any, fallback = '操作失败') {
   return err?.response?.data?.error?.message
@@ -160,13 +169,18 @@ async function submitApprove(item: ApprovalItem, acknowledgeVerification: boolea
     await api.post(`/approvals/${item.reportId}/approve`, { acknowledgeVerification })
     ackDialogItem.value = null
     ackChecked.value = false
+    ackChecks.value = []
+    ackBlocked.value = false
     showMessage('审批通过')
     await fetchApprovals()
   } catch (err: any) {
     if (err?.response?.status === 409) {
+      const error = err?.response?.data?.error
       ackDialogItem.value = item
       ackChecked.value = false
-      ackMessage.value = errorMessage(err, '该报销单存在核对差异或尚未核对')
+      ackMessage.value = error?.message || '该报销单存在核对差异'
+      ackChecks.value = error?.details?.checks || []
+      ackBlocked.value = error?.code === 'VERIFICATION_BLOCKED'
       return
     }
     showMessage(errorMessage(err), 'error')
@@ -176,13 +190,15 @@ async function submitApprove(item: ApprovalItem, acknowledgeVerification: boolea
 }
 
 function confirmApprove() {
-  if (!ackDialogItem.value || !ackChecked.value) return
+  if (!ackDialogItem.value || !ackChecked.value || ackBlocked.value) return
   void submitApprove(ackDialogItem.value, true)
 }
 
 function cancelAck() {
   ackDialogItem.value = null
   ackChecked.value = false
+  ackChecks.value = []
+  ackBlocked.value = false
 }
 
 function handleReject(item: ApprovalItem) {
