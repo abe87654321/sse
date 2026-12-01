@@ -9,6 +9,12 @@ import { requireRole, requireWritable } from '../middleware/rbac';
 import { AppError } from '../middleware/error';
 import { sendNotificationSafe } from '../services/notifications';
 import { runReportVerification } from '../services/report-verifier';
+import {
+  computeReportListRisk,
+  enrichPendingApprovals,
+  filterAndSortPending,
+} from '../services/approval-inbox';
+import type { PendingFilters } from '../services/approval-inbox';
 
 const router = Router();
 const recordRepo = new PgApprovalRecordRepo();
@@ -28,6 +34,34 @@ function notifyApproved(report: { userId: string; serialNo: string; title: strin
 function asyncWrap(fn: (req: Request, res: Response, next: NextFunction) => Promise<void>) {
   return (req: Request, res: Response, next: NextFunction) => {
     Promise.resolve(fn(req, res, next)).catch(next);
+  };
+}
+
+function toNumber(value: unknown): number | undefined {
+  if (value === undefined || value === null || value === '') return undefined;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : undefined;
+}
+
+function parsePendingFilters(query: Request['query']): PendingFilters {
+  const risk =
+    query.risk === 'red' || query.risk === 'yellow' || query.risk === 'green'
+      ? query.risk
+      : undefined;
+  const sort =
+    query.sort === 'oldest' || query.sort === 'amount' || query.sort === 'risk'
+      ? query.sort
+      : undefined;
+  return {
+    department:
+      typeof query.department === 'string' && query.department.length > 0
+        ? query.department
+        : undefined,
+    risk,
+    amountMin: toNumber(query.amountMin),
+    amountMax: toNumber(query.amountMax),
+    waitingMoreThan: toNumber(query.waitingMoreThan),
+    sort,
   };
 }
 
@@ -86,34 +120,25 @@ router.get(
     }
 
     const { rows } = await pool.query(query, values);
-
-    const items = rows.map((r: any) => ({
-      id: r.id,
-      reportId: r.report_id,
-      step: r.step,
-      approverId: r.approver_id,
-      stepStartedAt: r.step_started_at,
-      result: r.result,
-      comment: r.comment ?? undefined,
-      approvedAt: r.approved_at ?? undefined,
-      serialNo: r.serial_no,
-      title: r.title,
-      totalAmount: Number(r.total_amount),
-      userId: r.user_id,
-      applicantName: r.applicant_name,
-      department: r.department,
-    }));
-
-    res.json(items);
+    const enriched = await enrichPendingApprovals(rows);
+    res.json(filterAndSortPending(enriched, parsePendingFilters(req.query)));
   })
 );
 
 router.post(
   '/:reportId/approve',
   asyncWrap(async (req, res) => {
-    const { reportId } = req.params;
-    const { comment, acknowledgeVerification } = req.body;
-    const { role, userId } = req.user!;
+    res.json(await approveReport(req.params.reportId, req.user!, req.body));
+  })
+);
+
+async function approveReport(
+  reportId: string,
+  actor: { role: string; userId: string },
+  body: { comment?: string; acknowledgeVerification?: boolean },
+): Promise<{ message: string; result: string; nextStep?: number | null }> {
+    const { comment, acknowledgeVerification } = body;
+    const { role, userId } = actor;
 
     const report = await expenseRepo.findById(reportId);
     if (!report) {
@@ -281,26 +306,31 @@ router.post(
 
     if (!matchedRule) {
       notifyApproved(report);
-      res.json({ message: '审批成功（无匹配规则，直接通过）', result: ApprovalResult.APPROVED });
-      return;
+      return { message: '审批成功（无匹配规则，直接通过）', result: ApprovalResult.APPROVED };
     }
 
     if (isLast) {
       notifyApproved(report);
-      res.json({ message: '审批成功，流程结束', result: ApprovalResult.APPROVED });
-      return;
+      return { message: '审批成功，流程结束', result: ApprovalResult.APPROVED };
     }
 
-    res.json({ message: '审批成功，已推进至下一审批步骤', result: ApprovalResult.APPROVED, nextStep });
-  })
-);
+    return { message: '审批成功，已推进至下一审批步骤', result: ApprovalResult.APPROVED, nextStep };
+}
 
 router.post(
   '/:reportId/reject',
   asyncWrap(async (req, res) => {
-    const { reportId } = req.params;
-    const { comment } = req.body;
-    const { role, userId } = req.user!;
+    res.json(await rejectReport(req.params.reportId, req.user!, req.body));
+  })
+);
+
+async function rejectReport(
+  reportId: string,
+  actor: { role: string; userId: string },
+  body: { comment?: string },
+): Promise<{ message: string; result: string }> {
+    const { comment } = body;
+    const { role, userId } = actor;
 
     if (typeof comment !== 'string' || !comment.trim()) {
       throw new AppError(400, 'INVALID_PARAMS', '驳回时必须填写意见');
@@ -352,7 +382,61 @@ router.post(
       expenseRejectedMessage({ serialNo: report.serialNo, title: report.title }, comment),
     );
 
-    res.json({ message: '已驳回', result: ApprovalResult.REJECTED });
+    return { message: '已驳回', result: ApprovalResult.REJECTED };
+}
+
+router.post(
+  '/batch',
+  asyncWrap(async (req, res) => {
+    if (process.env.APPROVAL_BATCH !== 'true') {
+      throw new AppError(503, 'APPROVAL_BATCH_DISABLED', '批量审批未启用');
+    }
+
+    const { action, ids, comment, acknowledgeVerification } = req.body ?? {};
+    if (action !== 'approve' && action !== 'reject') {
+      throw new AppError(400, 'INVALID_PARAMS', 'action 必须为 approve 或 reject');
+    }
+    if (!Array.isArray(ids)) {
+      throw new AppError(400, 'INVALID_PARAMS', '请选择要处理的单据');
+    }
+    const uniqueIds = [
+      ...new Set(ids.filter((id: any) => typeof id === 'string' && id.length > 0)),
+    ] as string[];
+    if (uniqueIds.length === 0) {
+      throw new AppError(400, 'INVALID_PARAMS', '请选择要处理的单据');
+    }
+    if (uniqueIds.length > 50) {
+      throw new AppError(400, 'INVALID_PARAMS', '单次最多处理 50 条');
+    }
+    if (action === 'reject' && (typeof comment !== 'string' || !comment.trim())) {
+      throw new AppError(400, 'INVALID_PARAMS', '批量驳回必须填写原因');
+    }
+
+    const results: Array<{ id: string; ok: boolean; code?: string; message?: string }> = [];
+    for (const id of uniqueIds) {
+      try {
+        if (action === 'reject') {
+          await rejectReport(id, req.user!, { comment });
+          results.push({ id, ok: true });
+        } else {
+          const risk = await computeReportListRisk(id);
+          if (risk === 'red') {
+            results.push({ id, ok: false, code: 'RISK_RED_SKIPPED', message: '红色风险项已跳过' });
+            continue;
+          }
+          await approveReport(id, req.user!, { comment, acknowledgeVerification });
+          results.push({ id, ok: true });
+        }
+      } catch (error) {
+        if (error instanceof AppError) {
+          results.push({ id, ok: false, code: error.code, message: error.message });
+        } else {
+          results.push({ id, ok: false, code: 'INTERNAL_ERROR', message: '处理失败' });
+        }
+      }
+    }
+
+    res.json({ results });
   })
 );
 
