@@ -4,6 +4,7 @@ import { logger } from '../services/logger';
 export interface HttpError extends Error {
   status?: number;
   code?: string;
+  details?: unknown;
 }
 
 export function errorHandler(
@@ -19,7 +20,11 @@ export function errorHandler(
   const message = status === 500 ? '服务器内部错误' : err.message;
 
   res.status(status).json({
-    error: { code, message },
+    error: {
+      code,
+      message,
+      ...(err.details !== undefined ? { details: err.details } : {}),
+    },
   });
 }
 
@@ -27,7 +32,8 @@ export class AppError extends Error {
   constructor(
     public status: number,
     public code: string,
-    message: string
+    message: string,
+    public details?: unknown
   ) {
     super(message);
     this.name = 'AppError';

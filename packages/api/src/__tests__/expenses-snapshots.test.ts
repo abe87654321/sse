@@ -29,6 +29,7 @@ jest.mock('@sse/db', () => ({
     findDetailByReport: mockFindDetailByReport,
   })),
   PgInvoiceRepo: jest.fn().mockImplementation(() => ({})),
+  PgVerificationHistoryRepo: jest.fn().mockImplementation(() => ({ recordRun: jest.fn() })),
   PgApprovalRuleRepo: jest.fn().mockImplementation(() => ({
     findActive: jest.fn(async () => []),
   })),
@@ -130,9 +131,11 @@ describe('POST /expenses/:id/submit snapshot capture', () => {
   it('captures a submit snapshot inside the transaction', async () => {
     mockFindById.mockResolvedValue({ ...report, status: 'draft' });
     mockUserFindById.mockResolvedValue({ id: 'owner-1', department: '技术部' });
-    mockQuery
-      .mockResolvedValueOnce({ rows: [{ category_id: 'c1' }] })
-      .mockResolvedValueOnce({ rows: [] });
+    mockQuery.mockImplementation(async (sql: string) => {
+      if (sql.includes('SELECT 1') && sql.includes('FROM invoices')) return { rows: [] };
+      if (sql.includes('SELECT category_id FROM expense_items')) return { rows: [{ category_id: 'c1' }] };
+      return { rows: [] };
+    });
     mockCapture.mockResolvedValue({ id: 's1' });
     const token = signToken({ userId: 'owner-1', role: 'employee', department: '技术部' });
 

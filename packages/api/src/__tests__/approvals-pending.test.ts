@@ -13,6 +13,8 @@ jest.mock('@sse/db', () => ({
   })),
   PgUserRepo: jest.fn().mockImplementation(() => ({})),
   PgReportSnapshotRepo: jest.fn().mockImplementation(() => ({})),
+  PgInvoiceRepo: jest.fn().mockImplementation(() => ({})),
+  PgVerificationHistoryRepo: jest.fn().mockImplementation(() => ({})),
 }));
 
 import express from 'express';

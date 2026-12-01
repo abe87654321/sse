@@ -1,12 +1,14 @@
 ﻿import { Router, Request, Response, NextFunction } from 'express';
 import { PgApprovalRecordRepo, PgExpenseRepo, PgApprovalRuleRepo, PgApproverAssignmentRepo, PgUserRepo, PgReportSnapshotRepo, pool, withTransaction } from '@sse/db';
-import { ApprovalEngine, aggregateVerificationStatus, NoApproverError } from '@sse/core';
+import { ApprovalEngine, deriveApprovalRisk, NoApproverError } from '@sse/core';
 import { ApprovalResult, ReportStatus, UserRole } from '@sse/shared';
+import type { InvoiceVerificationSummary } from '@sse/shared';
 import { expenseApprovedMessage, expenseRejectedMessage } from '@sse/notifications';
 import { authMiddleware } from '@sse/auth';
 import { requireRole, requireWritable } from '../middleware/rbac';
 import { AppError } from '../middleware/error';
 import { sendNotificationSafe } from '../services/notifications';
+import { runReportVerification } from '../services/report-verifier';
 
 const router = Router();
 const recordRepo = new PgApprovalRecordRepo();
@@ -128,27 +130,51 @@ router.post(
       throw new AppError(400, 'INVALID_PARAMS', `没有需要你审批的步骤 ${role}`);
     }
 
-    const { rows: verificationRows } = await pool.query(
-      `SELECT i.verification_status
-         FROM invoices i
-         JOIN expense_items ei ON ei.id = i.item_id
-        WHERE ei.report_id = $1`,
-      [reportId]
-    );
-    const verificationStatus = aggregateVerificationStatus(
-      verificationRows.map((row: any) => row.verification_status || 'pending')
-    );
-    const needsAcknowledgement =
-      verificationStatus === 'warning' ||
-      verificationStatus === 'unverified' ||
-      verificationStatus === 'error';
+    const invoiceCount = (
+      await pool.query(
+        `SELECT 1
+           FROM invoices i
+           JOIN expense_items ei ON ei.id = i.item_id
+          WHERE ei.report_id = $1
+          LIMIT 1`,
+        [reportId]
+      )
+    ).rows.length;
 
-    if (needsAcknowledgement && acknowledgeVerification !== true) {
-      throw new AppError(
-        409,
-        'VERIFICATION_ACK_REQUIRED',
-        '该报销单存在 AI 核对差异或尚未核对，请确认后再审批'
-      );
+    if (invoiceCount > 0) {
+      const summary = await runReportVerification(reportId, {
+        force: false,
+        actor: { type: 'user', id: userId, role },
+        cause: 'system',
+        canSeeDuplicateDetails: true,
+      });
+      const { risk, reasons } = deriveApprovalRisk(summary);
+      if (risk === 'blocked') {
+        throw new AppError(
+          409,
+          'VERIFICATION_BLOCKED',
+          '存在阻断性核对差异，需驳回或由管理员复核',
+          {
+            risk,
+            reasons,
+            checks: collectFailingChecks(summary),
+            verificationSummary: summary,
+          }
+        );
+      }
+      if (risk === 'warning' && acknowledgeVerification !== true) {
+        throw new AppError(
+          409,
+          'VERIFICATION_ACK_REQUIRED',
+          '存在核对差异，请确认后再审批',
+          {
+            risk,
+            reasons,
+            checks: collectFailingChecks(summary),
+            verificationSummary: summary,
+          }
+        );
+      }
     }
 
     const { rows: items } = await pool.query(
@@ -329,5 +355,13 @@ router.post(
     res.json({ message: '已驳回', result: ApprovalResult.REJECTED });
   })
 );
+
+function collectFailingChecks(summary: InvoiceVerificationSummary) {
+  const all = [...summary.checks];
+  for (const invoice of summary.invoices) {
+    all.push(...invoice.checks);
+  }
+  return all.filter((check) => !check.ok && check.severity !== 'info');
+}
 
 export { router as approvalRoutes };

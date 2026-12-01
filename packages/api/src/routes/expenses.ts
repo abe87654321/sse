@@ -13,25 +13,24 @@ import {
   pool,
   withTransaction,
 } from '@sse/db';
-import { ReportService, aggregateVerificationStatus, planItemSync, shouldReOcr, verifyInvoices, evaluateReportDeletion, NoApproverError, ApprovalEngine, redactVerificationHistory } from '@sse/core';
+import { ReportService, aggregateVerificationStatus, planItemSync, deriveApprovalRisk, evaluateReportDeletion, NoApproverError, ApprovalEngine, redactVerificationHistory } from '@sse/core';
 import { ReportStatus, InvoiceFormat, UserRole, ApprovalResult } from '@sse/shared';
 import { paymentPaidMessage } from '@sse/notifications';
 import { sendNotificationSafe } from '../services/notifications';
-import type { ExpenseQuery, VerificationSourceInvoice } from '@sse/core';
-import type { PaymentReceipt } from '@sse/shared';
+import type { ExpenseQuery } from '@sse/core';
+import type { PaymentReceipt, InvoiceVerificationSummary, ApprovalRiskLevel, ApprovalRiskReason } from '@sse/shared';
+import { runReportVerification } from '../services/report-verifier';
 import { authMiddleware, canViewReport, canWriteReport } from '@sse/auth';
 import { uploadInvoice, uploadPaymentReceipt, validateUploadSignature } from '../middleware/upload';
 import { requireWritable } from '../middleware/rbac';
 import { AppError } from '../middleware/error';
 import { MinioStorage } from '../storage/minio-storage';
-import { createOCREngine } from '../services/ai-engines';
 import { sendAttachment } from '../services/attachment';
 import { auditFromRequest } from '../services/audit';
 import {
   queuePaymentReceiptVerification,
   runPaymentReceiptVerification,
 } from '../services/payment-receipt-verifier';
-import { MINERU_PARSER_VERSION } from '@sse/ai';
 
 const router = Router();
 const expenseRepo = new PgExpenseRepo();
@@ -417,160 +416,25 @@ router.post(
       throw new AppError(403, 'UNAUTHORIZED', '仅单据本人或财务/管理员可强制重新识别');
     }
 
-    const { rows: invoiceRows } = await pool.query(
-      `SELECT i.*
-         FROM invoices i
-         JOIN expense_items ei ON ei.id = i.item_id
-        WHERE ei.report_id = $1`,
-      [report.id]
-    );
-
-    const needsOcr = invoiceRows.some((row: any) =>
-      shouldReOcr(row.ocr_result, force, MINERU_PARSER_VERSION)
-    );
-    const engine = needsOcr ? createOCREngine() : null;
-    const ocrByInvoiceId = new Map<string, any>();
-    const ocrErrorByInvoiceId = new Map<string, string>();
-
-    for (const row of invoiceRows) {
-      const invoice = mapInvoiceRow(row);
-      if (!shouldReOcr(invoice.ocrResult, force, MINERU_PARSER_VERSION)) {
-        if (invoice.ocrResult) ocrByInvoiceId.set(invoice.id, invoice.ocrResult);
-        continue;
-      }
-      if (!engine) {
-        ocrErrorByInvoiceId.set(invoice.id, '发票 OCR 引擎未启用');
-        continue;
-      }
-      try {
-        const buffer = await minio.getObject(invoice.storageKey, invoice.storageBucket);
-        const ocr = await engine.parseInvoice(buffer, invoice.fileName);
-        ocrByInvoiceId.set(invoice.id, ocr);
-      } catch (error: any) {
-        ocrErrorByInvoiceId.set(invoice.id, error?.message || '发票识别失败');
-      }
-    }
-
+    const requestedCause = req.body?.cause;
+    const allowedCauses = ['manual', 'invoice_uploaded', 'items_updated'];
+    const cause = allowedCauses.includes(requestedCause)
+      ? requestedCause
+      : (force ? 'force_ocr' : 'manual');
     const canSeeDuplicateDetails =
       req.user!.role === UserRole.ADMIN ||
       req.user!.role === UserRole.FINANCE ||
       req.user!.role === UserRole.DEPT_APPROVER;
 
-    const summary = await withTransaction(pool, async (client) => {
-      const { rows: lockedReportRows } = await client.query(
-        'SELECT total_amount FROM expense_reports WHERE id = $1 FOR UPDATE',
-        [report.id]
-      );
-      const reportTotal = Number(lockedReportRows[0]?.total_amount ?? report.totalAmount);
-
-      const { rows: itemRows } = await client.query(
-        'SELECT * FROM expense_items WHERE report_id = $1 ORDER BY expense_date',
-        [report.id]
-      );
-      const items = itemRows.map(mapItemRow);
-      const itemIds = items.map((item: any) => item.id);
-
-      const { rows: freshInvoiceRows } = itemIds.length > 0
-        ? await client.query('SELECT * FROM invoices WHERE item_id = ANY($1)', [itemIds])
-        : { rows: [] as any[] };
-
-      const sources: VerificationSourceInvoice[] = [];
-      for (const row of freshInvoiceRows) {
-        const invoice = mapInvoiceRow(row);
-        const reOcrNeeded = shouldReOcr(
-          invoice.ocrResult,
-          force,
-          MINERU_PARSER_VERSION
-        );
-        const ocr = reOcrNeeded
-          ? (ocrByInvoiceId.get(invoice.id) ?? null)
-          : (invoice.ocrResult ?? null);
-        if (ocr && (!invoice.ocrResult || (ocr.invoiceNo && !invoice.invoiceNo))) {
-          await invoiceRepo.updateOcrResult(invoice.id, ocr, ocr.invoiceNo, client);
-        }
-        const duplicates = ocr?.invoiceNo
-          ? (
-              await invoiceRepo.findDuplicatesByInvoiceNo(
-                ocr.invoiceNo,
-                invoice.id,
-                client
-              )
-            ).map((duplicate) =>
-              canSeeDuplicateDetails
-                ? duplicate
-                : { invoiceId: duplicate.invoiceId, restricted: true }
-            )
-          : [];
-        sources.push({
-          id: invoice.id,
-          itemId: invoice.itemId,
-          fileName: invoice.fileName,
-          ocrResult: ocr,
-          ocrError: reOcrNeeded ? ocrErrorByInvoiceId.get(invoice.id) : undefined,
-          duplicates,
-        });
-      }
-
-      const freshSummary = verifyInvoices({
-        reportTotal,
-        items: items.map((item: any) => ({
-          id: item.id,
-          amount: item.amount,
-          expenseDate: item.expenseDate,
-        })),
-        invoices: sources,
-      });
-
-      const sourcesById = new Map(sources.map((source) => [source.id, source]));
-      const historyStatus =
-        freshSummary.status === 'pending' ? 'unverified' : freshSummary.status;
-      const historyItems: any[] = [];
-      for (const view of freshSummary.invoices) {
-        const source = sourcesById.get(view.invoiceId);
-        const itemStatus = view.status === 'pending' ? 'unverified' : view.status;
-        const result = {
-          status: itemStatus,
-          checks: view.checks,
-          summary: view.message || '',
-          checkedAt: freshSummary.checkedAt,
-          ocr: source?.ocrResult ?? undefined,
-          duplicates: view.duplicates,
-        };
-        await invoiceRepo.updateVerification(view.invoiceId, view.status, result, client);
-        historyItems.push({
-          subjectId: view.invoiceId,
-          itemId: view.itemId,
-          fileName: view.fileName,
-          status: itemStatus,
-          result,
-        });
-      }
-
-      await getHistoryRepo().recordRun(
-        {
-          reportId: report.id,
-          kind: 'invoice',
-          eventType: 'verify',
-          cause: force ? 'force_ocr' : 'manual',
-          actor: { type: 'user', id: req.user!.userId, role: req.user!.role },
-          status: historyStatus,
-          summary: {
-            status: historyStatus,
-            checkedAt: freshSummary.checkedAt,
-            summary: freshSummary.summary,
-            counts: freshSummary.counts,
-            checks: freshSummary.checks,
-          },
-          checkedAt: freshSummary.checkedAt,
-          items: historyItems,
-        },
-        client
-      );
-
-      return freshSummary;
+    const summary = await runReportVerification(report.id, {
+      force,
+      actor: { type: 'user', id: req.user!.userId, role: req.user!.role },
+      cause,
+      canSeeDuplicateDetails,
     });
 
-    res.json(summary);
+    const risk = deriveApprovalRisk(summary);
+    res.json({ ...summary, risk: risk.risk, riskReasons: risk.reasons });
   })
 );
 
@@ -1018,6 +882,45 @@ router.post(
       throw new AppError(400, 'INVALID_PARAMS', '只能提交草稿或已驳回状态的报销单');
     }
 
+    const invoiceCount = (
+      await pool.query(
+        `SELECT 1
+           FROM invoices i
+           JOIN expense_items ei ON ei.id = i.item_id
+          WHERE ei.report_id = $1
+          LIMIT 1`,
+        [id]
+      )
+    ).rows.length;
+
+    let verificationSummary: InvoiceVerificationSummary | null = null;
+    let verificationRisk: ApprovalRiskLevel | undefined;
+    let riskReasons: ApprovalRiskReason[] = [];
+    if (invoiceCount > 0) {
+      verificationSummary = await runReportVerification(id, {
+        force: false,
+        actor: { type: 'user', id: userId, role },
+        cause: 'manual',
+        canSeeDuplicateDetails: false,
+      });
+      const risk = deriveApprovalRisk(verificationSummary);
+      verificationRisk = risk.risk;
+      riskReasons = risk.reasons;
+      if (risk.risk === 'blocked') {
+        throw new AppError(
+          409,
+          'VERIFICATION_BLOCKED',
+          '发票与明细存在阻断性差异，请先处理',
+          {
+            risk: risk.risk,
+            reasons: risk.reasons,
+            checks: collectFailingChecks(verificationSummary),
+            verificationSummary,
+          }
+        );
+      }
+    }
+
     const { rows: items } = await pool.query(
       'SELECT category_id FROM expense_items WHERE report_id = $1',
       [id]
@@ -1083,7 +986,13 @@ router.post(
       );
     });
 
-    res.json({ message: '提交成功', status: ReportStatus.PENDING });
+    res.json({
+      message: '提交成功',
+      status: ReportStatus.PENDING,
+      verificationSummary,
+      verificationRisk,
+      riskReasons,
+    });
   })
 );
 
@@ -1344,6 +1253,14 @@ function redactInvoiceDuplicateDetails(invoice: any) {
   };
 }
 
+function collectFailingChecks(summary: InvoiceVerificationSummary) {
+  const all = [...summary.checks];
+  for (const invoice of summary.invoices) {
+    all.push(...invoice.checks);
+  }
+  return all.filter((check) => !check.ok && check.severity !== 'info');
+}
+
 function buildVerificationSummary(invoices: any[]) {
   const statuses = invoices.map((invoice) => invoice.verificationStatus || 'pending');
   const status = aggregateVerificationStatus(statuses);
@@ -1367,7 +1284,14 @@ function buildVerificationSummary(invoices: any[]) {
     else summary = '核对未通过';
   }
 
-  return { status, checkedAt, summary, counts };
+  const risk = deriveApprovalRisk({
+    status,
+    invoices: invoices.map((invoice) => ({
+      checks: invoice.verificationResult?.checks ?? [],
+    })),
+  });
+
+  return { status, checkedAt, summary, counts, risk: risk.risk, riskReasons: risk.reasons };
 }
 
 router.post(
