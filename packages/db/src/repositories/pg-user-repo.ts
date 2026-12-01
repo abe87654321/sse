@@ -175,6 +175,70 @@ export class PgUserRepo implements IUserRepo {
     }
   }
 
+  /**
+   * Erase a user's identity while keeping paid/approved evidence.
+   *
+   * Only drafts with no approval or payment evidence are physically removed;
+   * everything else stays and keeps pointing at this (now tombstoned) row so
+   * NOT-NULL foreign keys and the audit trail remain valid.
+   */
+  async tombstoneDelete(id: string): Promise<void> {
+    const unprotectedDrafts = `SELECT er.id FROM expense_reports er
+      WHERE er.user_id = $1::uuid AND er.status = 'draft'
+        AND NOT EXISTS (SELECT 1 FROM approval_records ar WHERE ar.report_id = er.id)
+        AND NOT EXISTS (SELECT 1 FROM payment_audit_logs pal WHERE pal.report_id = er.id)`;
+
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+
+      await client.query(
+        `DELETE FROM invoices WHERE item_id IN (
+           SELECT ei.id FROM expense_items ei WHERE ei.report_id IN (${unprotectedDrafts})
+         )`,
+        [id]
+      );
+      await client.query(
+        `DELETE FROM expense_items WHERE report_id IN (${unprotectedDrafts})`,
+        [id]
+      );
+      await client.query(
+        `DELETE FROM expense_reports WHERE id IN (${unprotectedDrafts})`,
+        [id]
+      );
+
+      await client.query('DELETE FROM mcp_api_keys WHERE user_id = $1::uuid', [id]);
+      await client.query('DELETE FROM identity_mappings WHERE local_user_id = $1::uuid', [id]);
+      await client.query('DELETE FROM department_approvers WHERE user_id = $1::uuid', [id]);
+      await client.query('DELETE FROM ai_runs WHERE user_id = $1::uuid', [id]);
+      await client.query('DELETE FROM notification_logs WHERE user_id = $1::uuid', [id]);
+
+      await client.query(
+        `UPDATE users
+            SET name = '已删除用户',
+                phone = 'deleted:' || id::text,
+                email = NULL,
+                password_hash = '!',
+                avatar_url = NULL,
+                notify_prefs = NULL,
+                parent_id = NULL,
+                role = 'employee',
+                status = 'deleted',
+                deleted_at = COALESCE(deleted_at, NOW()),
+                updated_at = NOW()
+          WHERE id = $1::uuid`,
+        [id]
+      );
+
+      await client.query('COMMIT');
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
   async updateAvatar(id: string, avatarUrl: string): Promise<void> {
     await pool.query(
       'UPDATE users SET avatar_url = $1, updated_at = NOW() WHERE id = $2',
