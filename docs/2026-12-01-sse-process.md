@@ -180,9 +180,19 @@ AI_RUN_RETENTION_INTERVAL_MS=21600000
 | 项 | 状态 |
 |---|---|
 | Stage B（B1–B4） | ✅ 已合并并推送 `master` |
-| **P0 测试机部署/验收** | ⏳ 待执行（命令见 §3.1） |
+| **P0 测试机部署/验收** | ⏳ 待执行（命令见 §3.1；需迁移到 **032**，并配置 C2/C3 flag） |
 | **P1 B3 真实评测基线** | ⏸ 暂缓（暂无 100 张脱敏发票；不影响 Stage C） |
-| **P2 Stage C（Phase 2）** | ⏳ 下一次会话开始 |
+| **P2 Stage C（Phase 2）** | ✅ C1–C5 已完成并推送 `master`（见 §4.3–§4.8） |
+
+> **本次会话（2026-12-01 · Stage C）已完成 C1–C5，全部推送 `master`：`0192db3..c44068d`。**
+>
+> 部署要点：
+> - 迁移需应用到 **032**：`030`（AI 数据层）/ `031`（费用政策）/ `032`（审计硬化）。
+> - Flags（默认关，按需开启）：`APPROVAL_BATCH` + `VITE_APPROVAL_BATCH`（批量审批）、`POLICY_PRECHECK` + `VITE_POLICY_PRECHECK`（政策预检）、`APPROVAL_RED_AMOUNT_THRESHOLD`（可选，默认 5000）；采集相关 `AI_CAPTURE_V2` + `VITE_AI_CAPTURE_V2`。
+> - **`VITE_*` 放在 `packages/web/.env`**（Vite 只读这里，不读根 `.env`）；服务端变量放根 `.env`。
+> - 测试基线：`pnpm -r build` 12/12；`api --runInBand` 55 suites / 343 tests；web 34 files。
+>
+> 下一步：P0 部署验收（含 C1–C5）→ P1 真实评测（拿到脱敏发票后再做，D1 助手前置）→ Stage D（D2–D7 可先行）。
 
 ### 4.1 P0：测试机部署与验收（保留）
 
@@ -198,7 +208,7 @@ AI_RUN_RETENTION_INTERVAL_MS=21600000
 - 硬门槛不变：金额/日期 ≥ 95%、类别 Top-3 ≥ 90%、发票号 ≥ 95%。
 - **在基线通过前，Stage D1 助手不启动**；P2（Stage C）不受此限制，可先做。
 
-### 4.3 P2：Stage C（Phase 2，下次会话开始）
+### 4.3 P2：Stage C（Phase 2，已完成）
 
 > 目标：把“审一单”做顺。计划仍放 `docs/superpowers/plans/`，按 C1→C5 编写/执行。
 > 每个阶段沿用：TDD → spec review → code quality review → 合并推送 → 更新进度文档。
