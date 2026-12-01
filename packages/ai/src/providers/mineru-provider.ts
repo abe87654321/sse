@@ -217,12 +217,16 @@ export function extractInvoiceDataFromMarkdown(markdown: string, fileName?: stri
 
   const checkCode = (lineValue(text, ['校验码']) ?? '').replace(/\D/g, '').slice(-6) || undefined;
 
-  const buyerTaxId = lineValue(text, [
-    '购方纳税人识别号',
-    '购买方纳税人识别号',
-    '购方税号',
-    '购买方税号',
-  ]);
+  const buyerTaxId =
+    findFirst(flat, [
+      /(?:购方纳税人识别号|购买方纳税人识别号|购方税号|购买方税号)[\s:：]*([A-Za-z0-9]{15,20})/,
+    ]) ||
+    lineValue(text, [
+      '购方纳税人识别号',
+      '购买方纳税人识别号',
+      '购方税号',
+      '购买方税号',
+    ]);
 
   const invoiceType = findFirst(text, [
     /(增值税专用发票|增值税普通发票|电子发票（专用发票）|电子发票（普通发票）|出租车票|机动车销售统一发票)/,

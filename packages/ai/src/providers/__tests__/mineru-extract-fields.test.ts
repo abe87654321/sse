@@ -20,4 +20,11 @@ describe('extractInvoiceDataFromMarkdown extended fields', () => {
     expect(result.invoiceType).toBe('增值税专用发票');
     expect(result.totalAmount).toBe(600);
   });
+
+  it('stops the buyer tax id at the tax id when another field follows on the same line', () => {
+    const result = extractInvoiceDataFromMarkdown(
+      '购方纳税人识别号：91330100MA2XXXXX1A 购方名称：某某科技有限公司',
+    );
+    expect(result.buyerTaxId).toBe('91330100MA2XXXXX1A');
+  });
 });

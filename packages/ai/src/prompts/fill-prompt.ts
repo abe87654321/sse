@@ -18,7 +18,7 @@ function categoryLines(categories: PromptCategory[]): string {
   return categories
     .filter((category) => category.name)
     .map((category) => {
-      const aliases = (category.aliases ?? []).filter(Boolean);
+      const aliases = (category.aliases ?? []).filter(Boolean).slice(0, 8);
       return aliases.length > 0
         ? `- ${category.name}（别名：${aliases.join('、')}）`
         : `- ${category.name}`;
