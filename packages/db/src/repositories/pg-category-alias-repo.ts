@@ -32,7 +32,7 @@ export class PgCategoryAliasRepo {
     if (!trimmed) return;
 
     const { rows } = await db.query(
-      `SELECT id FROM expense_categories WHERE lower(name) = lower($1) LIMIT 1`,
+      `SELECT id FROM expense_categories WHERE lower(name) = lower($1) AND is_active = true LIMIT 1`,
       [acceptedCategoryName],
     );
     if (rows.length === 0) return;
