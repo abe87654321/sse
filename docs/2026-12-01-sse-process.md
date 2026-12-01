@@ -205,17 +205,44 @@ AI_RUN_RETENTION_INTERVAL_MS=21600000
 
 | 顺序 | 计划文件 | 交付 | 退出标准 |
 |---|---|---|---|
-| C1 | `stage-c1-auto-verification-risk.md` | 抽取/复用 `runReportVerification`；上传/保存/提交/审批自动核对；`deriveApprovalRisk` + `VerificationDiff`/Badge；提交 409 阻断/warning；审批 ack 收窄 | 明细 ¥580/发票 ¥600 提交 409；审批端看到差异；通用确认率下降 |
+| C1 | `stage-c1-auto-verification-risk.md` | ✅ 已完成（见 §4.4） | 明细 ¥580/发票 ¥600 提交 409；审批端看到差异；通用确认率下降 |
 | C2 | `stage-c2-approval-batch.md` | 审批列表筛选/排序/等待时长/风险徽标；`POST /approvals/batch` 逐条结果；`APPROVAL_BATCH` flag | 批量部分失败可展示；审批中位 ≤ 24h |
 | C3 | `stage-c3-expense-policies.md` | 迁移 `031_expense_policies.sql`；`evaluatePolicies`；`POST /expenses/:id/policy-check`；确认单/审批摘要政策分组 | 政策版本可追溯；表空/评估失败不阻断；先 warning 后 blocking |
 | C4 | `stage-c4-closure.md` | 通知深链、`POST /expenses/:id/withdraw`、复制上次报销 | 深链跳转正确；撤回边界正确；复制不复制敏感附件 |
 | C5 | `stage-c5-audit-hardening.md` | 迁移 `032_payment_audit_restrict.sql` + 删除/匿名化策略 | **先定决策**：硬删用户是否保留已付款单据（匿名化/tombstone），不得简单 FK 翻转 |
 
-**C1 建议第一步（下次会话直接开始）：**
-1. 读体验文档 §6.3–6.4 与 `2026-11-12-sse-multi-role-analysis.md` P2-15。
-2. 写 `stage-c1-auto-verification-risk.md`（自包含 TDD 计划，含文件/命令/测试）。
-3. 实现顺序：`runReportVerification` 抽取 → 上传/保存/提交自动核对 → `deriveApprovalRisk` → `VerificationDiff`/`VerificationBadge` → 审批 ack 收窄。
-4. 测试：阻断、warning、unverified、重复票、批量部分失败、撤回边界。
+### 4.4 C1 已完成（提交即核对 + 审批风险）
+
+计划：`docs/superpowers/plans/2026-12-01-stage-c1-auto-verification-risk.md`。
+
+| 层 | 变更 |
+|---|---|
+| shared | `ApprovalRiskLevel` / `ApprovalRiskReason` / `ApprovalRisk` |
+| core | `deriveApprovalRisk(summary)`：`blocked`（重复票 / `item_amount` error）> `unverified`（OCR 未识别或核验 error）> `warning`（其他差异/整单合计）> `pass` |
+| api | `AppError` 支持 `details`；`errorHandler` 回显 |
+| api | 抽取 `runReportVerification(reportId,{force,actor,cause,canSeeDuplicateDetails})`；`/verify`、提交、审批复用 |
+| api | 提交：有发票先核对；`blocked` → 409 `VERIFICATION_BLOCKED`（`details.checks`），否则响应带 `verificationSummary` / `verificationRisk` / `riskReasons` |
+| api | 审批：复核后 `blocked` → 409；`warning` 需 ack；`unverified` **不再**要求 ack（收窄） |
+| api | 详情 `verificationSummary` 附带 `risk` / `riskReasons` |
+| web | `VerificationBadge` / `VerificationDiff`；表单自动核对（上传后、保存后、明细 debounce 1s），`blocked` 禁用提交并展示差异；提交 409 渲染 `details.checks` |
+| web | 审批列表/详情 409 弹窗展示具体 checks；`blocked` 隐藏通用勾选 |
+
+**决策：**
+- **无迁移**。复用 `verification_runs.cause` 既有枚举：手动→`manual`、强制→`force_ocr`、提交→`manual`、审批→`system`、上传/保存→`invoice_uploaded`/`items_updated`（仅 `/verify` 请求体允许这两个值）。
+- `verifyInvoices` 不改；整单合计不一致维持 `warning`（可能只是少传发票），避免误伤。
+
+**验证（2026-12-01）：**
+```text
+pnpm -r build                 -> 12/12 通过
+pnpm -r --workspace-concurrency=1 test -> 12/12 包通过
+  web 29 files / 165 tests；core 10/83；api 49/322；db 28/107；
+  ai 15/119；auth 4/38；notifications 4/34；backup 12/24；
+  ontology 18/182；mcp 5/60
+```
+新增测试：`approval-risk`（core）、`error-middleware`、`expenses-submit-verification`、`approvals-risk`（api）、`VerificationBadge`、`ExpenseFormVerification`、扩展 `Approvals`（web）。
+注：默认 `%TEMP%` 下 esbuild 偶发“remove … Access is denied”（Windows 文件锁），`vite build` 需把 `TEMP/TMP` 指向工作区内目录；CI 可加同样处理。
+
+**下一步：** C2（审批列表筛选/排序/等待时长/风险徽标 + 批量审批，`APPROVAL_BATCH`）。C1 已为列表提供 `verificationSummary.risk`。
 
 ---
 
