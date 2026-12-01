@@ -17,7 +17,7 @@
 |---|---|---|
 | Stage A（A1/A2a/A2b） | ✅ 已完成，已合并并推送 `master` | 限流/日志/指标 + `GET /ai/status` + 前端状态徽标/引导 + README 修正。过程记录：`docs/2026-11-30-sse-process.md` |
 | Stage B（B1–B4） | ✅ 已完成，已合并并推送 `master` | capture / 动态类别 / `ai_runs` / 评测基线 / 员工列表筛选。过程记录：`docs/2026-12-01-sse-process.md`；真实评测数据集待运营补齐 |
-| Stage C / D | 待开始 | 见下方阶段定义 |
+| Stage C / D | Stage C 为下一步（P2）；Stage D 待 B3 评测 gate | C1→C5 见下方；D1 助手在 B3 达标前不启动 |
 
 ---
 
@@ -168,6 +168,7 @@
 
 **评测门槛（Stage B→D 的硬 gate）**
 - Stage B3 基线未达标（金额/日期 < 95%、类别 Top-3 < 90%、发票号码 < 95%）时，**Stage D1 助手不启动**，先修解析/提示词/模型。
+- **当前暂缓**：暂无 100 张脱敏发票，P1 真实基线暂不执行；不阻断 Stage C，但 Stage D1 仍保持 blocked。
 
 ---
 

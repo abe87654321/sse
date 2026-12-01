@@ -177,15 +177,53 @@ AI_RUN_RETENTION_INTERVAL_MS=21600000
 
 ## 四、进度与下一步
 
-| 阶段 | 状态 |
+| 项 | 状态 |
 |---|---|
-| Stage B（B1–B4） | ✅ 代码完成，分支待合并/部署；B3 真实基线待跑 |
-| Stage C（Phase 2） | ⏳ 下一步 |
+| Stage B（B1–B4） | ✅ 已合并并推送 `master` |
+| **P0 测试机部署/验收** | ⏳ 待执行（命令见 §3.1） |
+| **P1 B3 真实评测基线** | ⏸ 暂缓（暂无 100 张脱敏发票；不影响 Stage C） |
+| **P2 Stage C（Phase 2）** | ⏳ 下一次会话开始 |
 
-**Stage B 遗留/待办：**
-- **B3 硬 gate 未判定**：需运营补 100+ 脱敏发票 + 200 条口语文本，跑 `pnpm --filter @sse/ai eval` 并把报告填进 `docs/testing/stage-b3-eval-baseline.tdd.md`；未达标不进入 Stage D1。
+### 4.1 P0：测试机部署与验收（保留）
+
+- 执行 §3.1：`git pull --ff-only` → `pnpm install --frozen-lockfile` → `pnpm -r build` → 迁移 030 → 重启 API/Web/MCP → 健康/状态冒烟。
+- 先保持 `AI_CAPTURE_V2=false`、`VITE_AI_CAPTURE_V2=false`，确认旧流程（`/ai/parse*`、报销列表、审批）无回归。
+- 再灰度开启采集：两个 flag 改 `true`（VITE 需重新 build Web），重启 API，按 §3 的 7 条复测。
+- 验收通过后：把本表 P0 改为 ✅，记录部署时间、`schema_migrations` 是否到 030、`ai_runs`/别名数量。
+
+### 4.2 P1：B3 真实评测基线（暂缓）
+
+- 当前**没有 100 张脱敏发票**，暂不跑真实基线；工具、样本、证据模板已就绪。
+- 恢复条件：拿到脱敏数据集后执行 `pnpm --filter @sse/ai eval ...`，把报告填入 `docs/testing/stage-b3-eval-baseline.tdd.md`。
+- 硬门槛不变：金额/日期 ≥ 95%、类别 Top-3 ≥ 90%、发票号 ≥ 95%。
+- **在基线通过前，Stage D1 助手不启动**；P2（Stage C）不受此限制，可先做。
+
+### 4.3 P2：Stage C（Phase 2，下次会话开始）
+
+> 目标：把“审一单”做顺。计划仍放 `docs/superpowers/plans/`，按 C1→C5 编写/执行。
+> 每个阶段沿用：TDD → spec review → code quality review → 合并推送 → 更新进度文档。
+
+| 顺序 | 计划文件 | 交付 | 退出标准 |
+|---|---|---|---|
+| C1 | `stage-c1-auto-verification-risk.md` | 抽取/复用 `runReportVerification`；上传/保存/提交/审批自动核对；`deriveApprovalRisk` + `VerificationDiff`/Badge；提交 409 阻断/warning；审批 ack 收窄 | 明细 ¥580/发票 ¥600 提交 409；审批端看到差异；通用确认率下降 |
+| C2 | `stage-c2-approval-batch.md` | 审批列表筛选/排序/等待时长/风险徽标；`POST /approvals/batch` 逐条结果；`APPROVAL_BATCH` flag | 批量部分失败可展示；审批中位 ≤ 24h |
+| C3 | `stage-c3-expense-policies.md` | 迁移 `031_expense_policies.sql`；`evaluatePolicies`；`POST /expenses/:id/policy-check`；确认单/审批摘要政策分组 | 政策版本可追溯；表空/评估失败不阻断；先 warning 后 blocking |
+| C4 | `stage-c4-closure.md` | 通知深链、`POST /expenses/:id/withdraw`、复制上次报销 | 深链跳转正确；撤回边界正确；复制不复制敏感附件 |
+| C5 | `stage-c5-audit-hardening.md` | 迁移 `032_payment_audit_restrict.sql` + 删除/匿名化策略 | **先定决策**：硬删用户是否保留已付款单据（匿名化/tombstone），不得简单 FK 翻转 |
+
+**C1 建议第一步（下次会话直接开始）：**
+1. 读体验文档 §6.3–6.4 与 `2026-11-12-sse-multi-role-analysis.md` P2-15。
+2. 写 `stage-c1-auto-verification-risk.md`（自包含 TDD 计划，含文件/命令/测试）。
+3. 实现顺序：`runReportVerification` 抽取 → 上传/保存/提交自动核对 → `deriveApprovalRisk` → `VerificationDiff`/`VerificationBadge` → 审批 ack 收窄。
+4. 测试：阻断、warning、unverified、重复票、批量部分失败、撤回边界。
+
+---
+
+## 五、Stage B 遗留/待办
+
 - 发票采集目前只预填草稿，**不自动附加发票文件**到已保存报销单；沿用现有表单上传路径（Stage C1 自动核对时再接）。
 - `ai_feedback` 写入接口已具备，但前端确认单当前只应用编辑，未自动提交反馈；Stage C 的 `category_correct` 埋点再接。
 - Web 端 `CaptureResult` 为本地类型镜像（web 包未依赖 `@sse/shared`）；字段与 shared 对齐，后续可统一。
 - 列表排序目前支持 `createdAt` / `amount`；按明细日期排序留到后续。
 - 既有跟进：`prom-client` 迁移、Stage D6 全量 console→logger、AI per-user 限流（capture 已挂 20/h，assistant 待 D1）。
+- P1 真实评测基线暂缓，原因：暂无 100 张脱敏发票；不阻塞 Stage C。
