@@ -15,7 +15,13 @@
         <button type="button" class="btn-secondary btn-sm" @click="discardDraft">放弃草稿</button>
       </div>
 
-      <div class="card ai-card">
+      <CaptureWorkbench
+        v-if="captureV2"
+        :features="aiStore.status?.features ?? null"
+        @result="onCaptureResult"
+      />
+
+      <div v-if="!captureV2" class="card ai-card">
         <div class="ai-card-header" @click="showAI = !showAI">
           <div class="ai-label">
             <span class="ai-icon">🤖</span>
@@ -289,6 +295,13 @@
       </div>
       <AiSetupGuide :open="aiGuideOpen" :status="aiStore.status" @close="aiGuideOpen = false" />
     </div>
+    <CaptureReviewSheet
+      :open="captureSheetOpen"
+      :result="captureResult"
+      :categories="categories"
+      @apply="applyCaptureResult"
+      @cancel="cancelCaptureResult"
+    />
   </div>
 </template>
 
@@ -299,6 +312,9 @@ import api from '../api/index'
 import InvoiceVerificationPanel from '../components/InvoiceVerificationPanel.vue'
 import AiStatusBadge from '../components/AiStatusBadge.vue'
 import AiSetupGuide from '../components/AiSetupGuide.vue'
+import CaptureWorkbench from '../components/CaptureWorkbench.vue'
+import CaptureReviewSheet from '../components/CaptureReviewSheet.vue'
+import type { CaptureResult } from '../types/ai-capture'
 import { useAiStore } from '../stores/ai'
 import { isAiFeatureEnabled, type AiFeature } from '../utils/ai-status'
 import { apiErrorMessage, downloadFile } from '../utils/download'
@@ -325,6 +341,9 @@ let draftTimer: ReturnType<typeof setTimeout> | null = null
 let draftReady = false
 
 const showAI = ref(false)
+const captureV2 = import.meta.env.VITE_AI_CAPTURE_V2 === 'true'
+const captureResult = ref<CaptureResult | null>(null)
+const captureSheetOpen = ref(false)
 const aiTab = ref<'text' | 'image' | 'invoice'>('text')
 const aiStore = useAiStore()
 const aiGuideOpen = ref(false)
@@ -380,6 +399,26 @@ function aiFeatureOn(feature: AiFeature): boolean {
   // path still turns a 503 into a setup guide either way.
   if (!aiStore.status) return true
   return isAiFeatureEnabled(aiStore.status, feature)
+}
+
+function onCaptureResult(result: CaptureResult) {
+  captureResult.value = result
+  captureSheetOpen.value = true
+}
+
+function applyCaptureResult(payload: {
+  title: string
+  items: Array<{ categoryId: string; amount: number; expenseDate: string; description: string }>
+}) {
+  if (!form.title.trim() && payload.title.trim()) form.title = payload.title.trim()
+  form.items = payload.items.map((item) => ({ ...item }))
+  captureSheetOpen.value = false
+  captureResult.value = null
+}
+
+function cancelCaptureResult() {
+  captureSheetOpen.value = false
+  captureResult.value = null
 }
 
 function openAiGuide() {
