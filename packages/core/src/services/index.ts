@@ -6,6 +6,8 @@ export { verifyInvoices, aggregateVerificationStatus } from './invoice-verifier'
 export { deriveApprovalRisk } from './approval-risk';
 export { deriveApprovalListRisk } from './approval-list-risk';
 export type { ApprovalListRiskInput } from './approval-list-risk';
+export { evaluatePolicies } from './policy-evaluator';
+export type { EvaluatePoliciesInput, PolicyEvaluation, PolicyItem } from './policy-evaluator';
 export type {
   VerifyInvoicesInput,
   VerificationSourceItem,
