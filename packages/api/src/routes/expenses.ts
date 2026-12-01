@@ -20,6 +20,7 @@ import { sendNotificationSafe } from '../services/notifications';
 import type { ExpenseQuery } from '@sse/core';
 import type { PaymentReceipt, InvoiceVerificationSummary, ApprovalRiskLevel, ApprovalRiskReason } from '@sse/shared';
 import { runReportVerification } from '../services/report-verifier';
+import { runPolicyCheck } from '../services/policy-check';
 import { authMiddleware, canViewReport, canWriteReport } from '@sse/auth';
 import { uploadInvoice, uploadPaymentReceipt, validateUploadSignature } from '../middleware/upload';
 import { requireWritable } from '../middleware/rbac';
@@ -435,6 +436,16 @@ router.post(
 
     const risk = deriveApprovalRisk(summary);
     res.json({ ...summary, risk: risk.risk, riskReasons: risk.reasons });
+  })
+);
+
+router.post(
+  '/:id/policy-check',
+  asyncWrap(async (req, res) => {
+    const report = await expenseRepo.findById(req.params.id);
+    if (!report) throw new AppError(404, 'NOT_FOUND', '报销单不存在');
+    await assertReportAccess(report, req.user!);
+    res.json(await runPolicyCheck(report.id));
   })
 );
 
@@ -921,6 +932,15 @@ router.post(
       }
     }
 
+    const policy = await runPolicyCheck(id);
+    if (policy.status === 'blocked') {
+      throw new AppError(409, 'POLICY_BLOCKED', '存在政策阻断项，请先处理', {
+        status: policy.status,
+        checks: policy.checks,
+        policyVersions: policy.policyVersions,
+      });
+    }
+
     const { rows: items } = await pool.query(
       'SELECT category_id FROM expense_items WHERE report_id = $1',
       [id]
@@ -992,6 +1012,9 @@ router.post(
       verificationSummary,
       verificationRisk,
       riskReasons,
+      policyStatus: policy.status,
+      policyChecks: policy.checks,
+      policyVersions: policy.policyVersions,
     });
   })
 );
