@@ -432,17 +432,9 @@ router.delete(
       throw new AppError(404, 'NOT_FOUND', '用户不存在');
     }
 
-    if (deleteType === 'hard') {
-      const relatedCount = await userRepo.getRelatedDataCount(id);
-      if (relatedCount > 0) {
-        throw new AppError(409, 'HAS_RELATED_DATA',
-          `该用户存在 ${relatedCount} 条业务数据（报销单/审批记录/通知日志），请使用软删除或级联删除`);
-      }
-      await userRepo.hardDelete(id);
-      res.json({ message: '用户已永久删除' });
-    } else if (deleteType === 'cascade') {
-      await userRepo.cascadeDelete(id);
-      res.json({ message: '用户及所有关联数据已永久删除' });
+    if (deleteType === 'hard' || deleteType === 'cascade') {
+      await userRepo.tombstoneDelete(id);
+      res.json({ message: '用户身份已永久擦除，已付款/审批单据保留' });
     } else {
       await userRepo.softDelete(id);
       res.json({ message: '用户已删除', deletedAt: new Date().toISOString() });
