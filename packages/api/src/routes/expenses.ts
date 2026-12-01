@@ -15,7 +15,7 @@ import {
 } from '@sse/db';
 import { ReportService, aggregateVerificationStatus, planItemSync, deriveApprovalRisk, evaluateReportDeletion, NoApproverError, ApprovalEngine, redactVerificationHistory } from '@sse/core';
 import { ReportStatus, InvoiceFormat, UserRole, ApprovalResult } from '@sse/shared';
-import { paymentPaidMessage } from '@sse/notifications';
+import { expenseWithdrawnMessage, paymentPaidMessage } from '@sse/notifications';
 import { sendNotificationSafe } from '../services/notifications';
 import type { ExpenseQuery } from '@sse/core';
 import type { PaymentReceipt, InvoiceVerificationSummary, ApprovalRiskLevel, ApprovalRiskReason } from '@sse/shared';
@@ -289,6 +289,13 @@ router.get(
       canReject: !isAuditor && ((!isApprovedOrPaid && isAdmin) || canReject),
       canPay: !isAuditor && (isAdmin || isFinance) && report.status === ReportStatus.APPROVED,
       canManagePayment: !isAuditor && (isAdmin || isFinance) && isPaid,
+      canWithdraw:
+        !isAuditor &&
+        isOwner &&
+        isPending &&
+        records.length > 0 &&
+        records.every((r: { result: string }) => r.result === ApprovalResult.PENDING),
+      canCopy: !isAuditor && isOwner,
     };
 
     const itemIds = items.map((i: any) => i.id);
@@ -639,7 +646,7 @@ router.post(
 
     void sendNotificationSafe(
       report.userId,
-      paymentPaidMessage({ serialNo: report.serialNo, title: report.title }),
+      paymentPaidMessage({ id: report.id, serialNo: report.serialNo, title: report.title }),
     );
 
     res.json({
@@ -1016,6 +1023,68 @@ router.post(
       policyChecks: policy.checks,
       policyVersions: policy.policyVersions,
     });
+  })
+);
+
+router.post(
+  '/:id/withdraw',
+  asyncWrap(async (req, res) => {
+    const report = await expenseRepo.findById(req.params.id);
+    if (!report) throw new AppError(404, 'NOT_FOUND', '报销单不存在');
+    if (report.userId !== req.user!.userId) {
+      throw new AppError(403, 'FORBIDDEN', '只能撤回自己的报销单');
+    }
+
+    let approverIds: string[] = [];
+    await withTransaction(pool, async (client) => {
+      const { rows: locked } = await client.query(
+        'SELECT status FROM expense_reports WHERE id = $1 FOR UPDATE',
+        [report.id]
+      );
+      if (locked[0]?.status !== ReportStatus.PENDING) {
+        throw new AppError(409, 'WITHDRAW_NOT_ALLOWED', '当前状态不能撤回');
+      }
+
+      const { rows: records } = await client.query(
+        'SELECT id, approver_id, result FROM approval_records WHERE report_id = $1 FOR UPDATE',
+        [report.id]
+      );
+      if (records.length === 0) {
+        throw new AppError(409, 'WITHDRAW_NOT_ALLOWED', '没有可撤回的审批步骤');
+      }
+      if (records.some((record: any) => record.result !== ApprovalResult.PENDING)) {
+        throw new AppError(409, 'WITHDRAW_NOT_ALLOWED', '已有人审批过，请联系审批人驳回');
+      }
+
+      approverIds = [...new Set(records.map((record: any) => record.approver_id).filter(Boolean))];
+      await client.query('DELETE FROM approval_records WHERE report_id = $1', [report.id]);
+      await client.query(
+        "UPDATE expense_reports SET status = 'draft', current_step = 0, submitted_at = NULL, updated_at = NOW() WHERE id = $1",
+        [report.id]
+      );
+    });
+
+    await auditFromRequest(req, {
+      source: 'api',
+      action: 'expense.withdraw',
+      entityType: 'expense_report',
+      entityId: report.id,
+      outcome: 'success',
+      details: { serialNo: report.serialNo },
+    });
+
+    for (const approverId of approverIds) {
+      void sendNotificationSafe(
+        approverId,
+        expenseWithdrawnMessage({
+          id: report.id,
+          serialNo: report.serialNo,
+          title: report.title,
+        })
+      );
+    }
+
+    res.json({ status: ReportStatus.DRAFT });
   })
 );
 
