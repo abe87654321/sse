@@ -22,7 +22,7 @@ export async function sendNotificationSafe(
       message.title,
       message.body,
       message.channels,
-      { emailBody: message.emailBody, sms: message.sms },
+      { emailBody: message.emailBody, sms: message.sms, reportId: message.reportId },
     );
   } catch (err: any) {
     console.warn('[Notification] 发送失败:', err?.message || err);

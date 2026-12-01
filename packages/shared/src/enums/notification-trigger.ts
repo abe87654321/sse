@@ -7,4 +7,5 @@ export enum NotificationTriggerType {
   BROADCAST = 'broadcast',
   WELCOME = 'welcome',
   BOUNCE_ALERT = 'bounce_alert',
+  WITHDRAWN = 'withdrawn',
 }

@@ -24,10 +24,10 @@ const approverRepo = new PgApproverAssignmentRepo();
 const engine = new ApprovalEngine(ruleRepo, recordRepo, approverRepo);
 const snapshotRepo = new PgReportSnapshotRepo();
 
-function notifyApproved(report: { userId: string; serialNo: string; title: string }) {
+function notifyApproved(report: { id: string; userId: string; serialNo: string; title: string }) {
   void sendNotificationSafe(
     report.userId,
-    expenseApprovedMessage({ serialNo: report.serialNo, title: report.title }),
+    expenseApprovedMessage({ id: report.id, serialNo: report.serialNo, title: report.title }),
   );
 }
 
@@ -379,7 +379,7 @@ async function rejectReport(
 
     void sendNotificationSafe(
       report.userId,
-      expenseRejectedMessage({ serialNo: report.serialNo, title: report.title }, comment),
+      expenseRejectedMessage({ id: report.id, serialNo: report.serialNo, title: report.title }, comment),
     );
 
     return { message: '已驳回', result: ApprovalResult.REJECTED };

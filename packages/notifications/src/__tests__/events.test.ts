@@ -2,11 +2,12 @@ import { NotificationTriggerType } from '@sse/shared';
 import {
   expenseApprovedMessage,
   expenseRejectedMessage,
+  expenseWithdrawnMessage,
   paymentPaidMessage,
   welcomeMessage,
 } from '../events';
 
-const report = { serialNo: 'RE-2026-001', title: '差旅报销' };
+const report = { id: 'r1', serialNo: 'RE-2026-001', title: '差旅报销' };
 const user = { id: 'u1', name: '张三' };
 
 describe('notification events', () => {
@@ -16,6 +17,7 @@ describe('notification events', () => {
       title: '报销单已通过',
       body: '你的报销单 RE-2026-001「差旅报销」已全部审批通过。',
       channels: [],
+      reportId: 'r1',
     });
   });
 
@@ -27,6 +29,7 @@ describe('notification events', () => {
       channels: ['sms', 'email'],
       emailBody: '<p>你的报销单 RE-2026-001「差旅报销」被驳回：发票不符</p>',
       sms: { templateKey: 'rejected', params: { code: 'RE-2026-001' } },
+      reportId: 'r1',
     });
   });
 
@@ -59,6 +62,17 @@ describe('notification events', () => {
       body: '你的报销单 RE-2026-001「差旅报销」已完成打款。',
       channels: ['sms', 'email'],
       sms: { templateKey: 'paid', params: { code: 'RE-2026-001' } },
+      reportId: 'r1',
+    });
+  });
+
+  it('builds a withdrawn message that carries the report id', () => {
+    expect(expenseWithdrawnMessage(report)).toEqual({
+      type: NotificationTriggerType.WITHDRAWN,
+      title: '报销单已撤回',
+      body: '申请人撤回了报销单 RE-2026-001「差旅报销」，无需继续审批。',
+      channels: [],
+      reportId: 'r1',
     });
   });
 

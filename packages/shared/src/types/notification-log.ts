@@ -1,6 +1,7 @@
 export type NotificationLog = {
   id: string;
   user_id: string;
+  report_id?: string;
   type: string;
   title: string;
   body: string;

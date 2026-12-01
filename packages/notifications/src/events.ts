@@ -9,19 +9,23 @@ export type NotificationMessage = {
   channels: ('sms' | 'email')[];
   emailBody?: string;
   sms?: SmsMessage;
+  reportId?: string;
 };
 
-export function expenseApprovedMessage(report: { serialNo: string; title: string }): NotificationMessage {
+type ReportRef = { id?: string; serialNo: string; title: string };
+
+export function expenseApprovedMessage(report: ReportRef): NotificationMessage {
   return {
     type: NotificationTriggerType.APPROVED,
     title: '报销单已通过',
     body: `你的报销单 ${report.serialNo}「${report.title}」已全部审批通过。`,
     channels: [],
+    reportId: report.id,
   };
 }
 
 export function expenseRejectedMessage(
-  report: { serialNo: string; title: string },
+  report: ReportRef,
   comment: string,
 ): NotificationMessage {
   return {
@@ -31,16 +35,28 @@ export function expenseRejectedMessage(
     channels: ['sms', 'email'],
     emailBody: `<p>你的报销单 ${escapeHtml(report.serialNo)}「${escapeHtml(report.title)}」被驳回：${escapeHtml(comment)}</p>`,
     sms: { templateKey: 'rejected', params: { code: report.serialNo } },
+    reportId: report.id,
   };
 }
 
-export function paymentPaidMessage(report: { serialNo: string; title: string }): NotificationMessage {
+export function paymentPaidMessage(report: ReportRef): NotificationMessage {
   return {
     type: NotificationTriggerType.PAID,
     title: '报销款已支付',
     body: `你的报销单 ${report.serialNo}「${report.title}」已完成打款。`,
     channels: ['sms', 'email'],
     sms: { templateKey: 'paid', params: { code: report.serialNo } },
+    reportId: report.id,
+  };
+}
+
+export function expenseWithdrawnMessage(report: ReportRef): NotificationMessage {
+  return {
+    type: NotificationTriggerType.WITHDRAWN,
+    title: '报销单已撤回',
+    body: `申请人撤回了报销单 ${report.serialNo}「${report.title}」，无需继续审批。`,
+    channels: [],
+    reportId: report.id,
   };
 }
 

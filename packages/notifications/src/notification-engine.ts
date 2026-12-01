@@ -8,6 +8,7 @@ export interface SendOptions {
   systemMessageId?: string;
   emailBody?: string;
   sms?: SmsMessage;
+  reportId?: string;
 }
 
 const DEFAULT_PREFS: NotifyPrefs = {
@@ -45,6 +46,7 @@ export class NotificationEngine {
       title,
       body,
       system_message_id: options.systemMessageId,
+      report_id: options.reportId,
     });
 
     await this.notificationRepo.createDelivery({

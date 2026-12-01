@@ -6,6 +6,7 @@ function mapNotification(row: any): NotificationLog {
   return {
     id: row.id,
     user_id: row.user_id,
+    report_id: row.report_id ?? undefined,
     type: row.type,
     title: row.title,
     body: row.body,
@@ -75,14 +76,15 @@ export class PgNotificationRepo implements INotificationRepo {
 
   async create(notification: Omit<NotificationLog, 'id'>) {
     const { rows } = await pool.query(
-      `INSERT INTO notification_logs (user_id, type, title, body, system_message_id)
-       VALUES ($1, $2, $3, $4, $5) RETURNING *`,
+      `INSERT INTO notification_logs (user_id, type, title, body, system_message_id, report_id)
+       VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
       [
         notification.user_id,
         notification.type,
         notification.title,
         notification.body,
         notification.system_message_id ?? null,
+        notification.report_id ?? null,
       ]
     );
     return mapNotification(rows[0]);
