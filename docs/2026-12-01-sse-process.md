@@ -206,7 +206,7 @@ AI_RUN_RETENTION_INTERVAL_MS=21600000
 | 顺序 | 计划文件 | 交付 | 退出标准 |
 |---|---|---|---|
 | C1 | `stage-c1-auto-verification-risk.md` | ✅ 已完成（见 §4.4） | 明细 ¥580/发票 ¥600 提交 409；审批端看到差异；通用确认率下降 |
-| C2 | `stage-c2-approval-batch.md` | 审批列表筛选/排序/等待时长/风险徽标；`POST /approvals/batch` 逐条结果；`APPROVAL_BATCH` flag | 批量部分失败可展示；审批中位 ≤ 24h |
+| C2 | `stage-c2-approval-batch.md` | ✅ 已完成（见 §4.5） | 批量部分失败可展示；审批中位 ≤ 24h |
 | C3 | `stage-c3-expense-policies.md` | 迁移 `031_expense_policies.sql`；`evaluatePolicies`；`POST /expenses/:id/policy-check`；确认单/审批摘要政策分组 | 政策版本可追溯；表空/评估失败不阻断；先 warning 后 blocking |
 | C4 | `stage-c4-closure.md` | 通知深链、`POST /expenses/:id/withdraw`、复制上次报销 | 深链跳转正确；撤回边界正确；复制不复制敏感附件 |
 | C5 | `stage-c5-audit-hardening.md` | 迁移 `032_payment_audit_restrict.sql` + 删除/匿名化策略 | **先定决策**：硬删用户是否保留已付款单据（匿名化/tombstone），不得简单 FK 翻转 |
@@ -242,7 +242,45 @@ pnpm -r --workspace-concurrency=1 test -> 12/12 包通过
 新增测试：`approval-risk`（core）、`error-middleware`、`expenses-submit-verification`、`approvals-risk`（api）、`VerificationBadge`、`ExpenseFormVerification`、扩展 `Approvals`（web）。
 注：默认 `%TEMP%` 下 esbuild 偶发“remove … Access is denied”（Windows 文件锁），`vite build` 需把 `TEMP/TMP` 指向工作区内目录；CI 可加同样处理。
 
-**下一步：** C2（审批列表筛选/排序/等待时长/风险徽标 + 批量审批，`APPROVAL_BATCH`）。C1 已为列表提供 `verificationSummary.risk`。
+### 4.5 C2 已完成（审批收件箱风险 + 批量）
+
+计划：`docs/superpowers/plans/2026-12-01-stage-c2-approval-batch.md`。
+
+| 层 | 变更 |
+|---|---|
+| shared | `PendingApproval`（`waitingHours`/`risk`/`riskReasons`/`verificationStatus`）、`ApprovalBatch*` |
+| core | `deriveApprovalListRisk`：`red`（核对阻断 / 金额超阈值 / 近 30 天驳回 ≥ 2）> `yellow`（warning、unverified、等待 > 48h、申请人首单）> `green` |
+| api | `approval-inbox`：`GET /approvals/pending` 增补等待时长/风险/核验状态；支持 `department`、`risk`、`amountMin/Max`、`waitingMoreThan`、`sort=oldest|amount|risk`（响应仍为数组，未改契约） |
+| api | 抽取 `approveReport` / `rejectReport`，单条路由与批量共用（行为不变） |
+| api | `POST /approvals/batch`：`APPROVAL_BATCH` 门控（关闭→503）；逐条独立、`{results}`；审批红色项 `RISK_RED_SKIPPED`；驳回必须有原因；1–50 条去重 |
+| web | `ApprovalRiskBadge`；列表筛选栏、等待时长、风险徽标与首要原因；红色项隐藏“通过”改“查看”；批量选择（全选/反选/清空）、批量通过/驳回、`X 成功，Y 失败` 及失败原因 |
+
+**新增环境变量：**
+```dotenv
+# 服务端：批量审批开关（默认关闭）
+APPROVAL_BATCH=true
+# Web 构建期：显示批量操作 UI（与 API flag 同步）
+VITE_APPROVAL_BATCH=true
+# 可选：红色风险金额阈值（默认 5000）
+APPROVAL_RED_AMOUNT_THRESHOLD=5000
+```
+
+**决策：**
+- 无迁移；列表响应保持 `PendingApproval[]`，筛选/排序在服务端内存完成（审批集通常很小）。
+- 单条审批维持 C1 行为（核验门控）；红色跳过与批量语义只在批量接口。
+- “新员工首单”简化为“申请人已提交单据 ≤ 1 单”。
+- 审批列表分页**未**纳入本次（避免破坏现有数组契约），留待后续。
+
+**验证（2026-12-01，串行）：**
+```text
+pnpm -r build -> 12/12 通过
+pnpm -r --workspace-concurrency=1 test -> 12/12 包通过
+  api 51 suites / 329 tests（+approvals-pending-enrich、+approvals-batch）
+  web：新增 ApprovalRiskBadge / ApprovalsBatch
+```
+新增测试：`approval-list-risk`（core）、`approvals-pending-enrich`、`approvals-batch`（api）、`ApprovalRiskBadge`、`ApprovalsBatch`（web）。
+
+**下一步：** C3（费用政策 `031_expense_policies.sql` + `evaluatePolicies` + `POST /expenses/:id/policy-check`）。先 warning 后 blocking，表空/评估失败不阻断。
 
 ---
 
