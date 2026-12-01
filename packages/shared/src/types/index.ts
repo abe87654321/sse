@@ -2,7 +2,7 @@ export type { User, NotifyPrefs } from './user';
 export type { ApproverDepartment, DepartmentApprover } from './department-approver';
 export type { ExpenseReport } from './expense-report';
 export type { ExpenseItem } from './expense-item';
-export type { Invoice, OcrResult } from './invoice';
+export type { Invoice, OcrResult, OcrLineItem } from './invoice';
 export type {
   PaymentReceiptStatus,
   PaymentDuplicateReceiptRef,
@@ -61,3 +61,12 @@ export type {
   CategoryAliasSource,
   ExpenseCategoryAlias,
 } from './ai-intelligence';
+export type {
+  CaptureMode,
+  CaptureSource,
+  CaptureItem,
+  CaptureWarning,
+  CaptureInvoice,
+  CaptureEngineMeta,
+  CaptureResult,
+} from './ai-capture';
