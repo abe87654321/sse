@@ -208,7 +208,7 @@ AI_RUN_RETENTION_INTERVAL_MS=21600000
 | C1 | `stage-c1-auto-verification-risk.md` | ✅ 已完成（见 §4.4） | 明细 ¥580/发票 ¥600 提交 409；审批端看到差异；通用确认率下降 |
 | C2 | `stage-c2-approval-batch.md` | ✅ 已完成（见 §4.5） | 批量部分失败可展示；审批中位 ≤ 24h |
 | C3 | `stage-c3-expense-policies.md` | ✅ 已完成（见 §4.6） | 政策版本可追溯；表空/评估失败不阻断；先 warning 后 blocking |
-| C4 | `stage-c4-closure.md` | 通知深链、`POST /expenses/:id/withdraw`、复制上次报销 | 深链跳转正确；撤回边界正确；复制不复制敏感附件 |
+| C4 | `stage-c4-closure.md` | ✅ 已完成（见 §4.7） | 深链跳转正确；撤回边界正确；复制不复制敏感附件 |
 | C5 | `stage-c5-audit-hardening.md` | 迁移 `032_payment_audit_restrict.sql` + 删除/匿名化策略 | **先定决策**：硬删用户是否保留已付款单据（匿名化/tombstone），不得简单 FK 翻转 |
 
 ### 4.4 C1 已完成（提交即核对 + 审批风险）
@@ -313,7 +313,36 @@ core +11（policy-evaluator）；db +5（migration-031、pg-expense-policy-repo�
 ```
 注：API 套件在并行 jest worker 下偶发“Test suite failed to run”（资源/缓存抖动，单跑均通过）；验收建议 `pnpm --filter @sse/api exec jest --runInBand`。
 
-**下一步：** C4（通知深链、`POST /expenses/:id/withdraw`、复制上次报销）。
+### 4.7 C4 已完成（通知深链 + 撤回 + 复制）
+
+计划：`docs/superpowers/plans/2026-12-01-stage-c4-closure.md`。
+
+| 层 | 变更 |
+|---|---|
+| shared | `NotificationLog.report_id`；`NotificationTriggerType.WITHDRAWN` |
+| notifications | 消息构建器带 `reportId`；新增 `expenseWithdrawnMessage`；引擎 `SendOptions.reportId` |
+| db | `PgNotificationRepo` 映射/写入 `report_id`（列已存在，无迁移） |
+| api | `sendNotificationSafe` 透传 `reportId`；审批通过/驳回/打款通知携带单据 id |
+| api | `POST /expenses/:id/withdraw`：本人 + `pending` + 审批记录全部 `pending` 才允许；删除审批记录、回到 `draft`、写审计、通知审批人（带 `reportId`）；否则 409 `WITHDRAW_NOT_ALLOWED` |
+| api | `viewerActions` 增 `canWithdraw` / `canCopy` |
+| web | 通知点击按类型跳转（审批类 → `/approvals/:id`，其余 → `/expenses/:id`）并置已读 |
+| web | 详情页“撤回”“复制为一单”；复制经 `sessionStorage` 传给新建表单（日期=今天，发票不复制） |
+
+**决策 / 边界：**
+- 撤回仅限本人；管理员强制撤回（P2）未做。已有人审批过 → 409。
+- 复制只保留 title/类别/金额/说明，日期改为今天，不复制发票/OCR。
+- 通知跳转规则：`approval_reminder | escalation | withdrawn` → 审批详情，其余有 `report_id` → 报销详情。
+- **无迁移**；`notification_logs.report_id` 为既有可空列。
+
+**验证（2026-12-01）：**
+```text
+pnpm -r build -> 12/12 通过
+web 34 files（含 Notifications、expense-copy）
+core 12/103；db 30/112；notifications 4/35；ai 15/119；mcp 5/60；ontology 18/182
+api（--runInBand）54 suites / 339 tests
+```
+
+**下一步：** C5（审计硬化：迁移 `032_payment_audit_restrict.sql` + 删除/匿名化策略）。**先定决策**：硬删用户是否保留已付款单据（匿名化 / tombstone）。
 
 ---
 
