@@ -30,7 +30,11 @@
 
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
+import { useRouter } from 'vue-router'
 import api from '../api/index'
+
+const router = useRouter()
+const APPROVER_TYPES = new Set(['approval_reminder', 'escalation', 'withdrawn'])
 
 const notifications = ref<any[]>([])
 const loading = ref(true)
@@ -45,6 +49,7 @@ const typeConfig: Record<string, any> = {
   escalation: { emoji: '🚨', bg: 'var(--accent-coral-bg)' },
   welcome: { emoji: '👋', bg: 'var(--accent-sky-bg)' },
   bounce_alert: { emoji: '⚠️', bg: 'var(--accent-coral-bg)' },
+  withdrawn: { emoji: '↩️', bg: 'var(--accent-orange-bg)' },
 }
 
 function formatTime(dateStr: string) {
@@ -67,13 +72,20 @@ async function fetchNotifications() {
   } catch {} finally { loading.value = false }
 }
 
+function navigateForNotification(n: any) {
+  if (!n.report_id) return
+  router.push(APPROVER_TYPES.has(n.type) ? `/approvals/${n.report_id}` : `/expenses/${n.report_id}`)
+}
+
 async function readNotification(n: any) {
-  if (n.read_at) return
-  try {
-    await api.put(`/notifications/${n.id}/read`)
-    n.read_at = new Date().toISOString()
-    unreadCount.value = Math.max(0, unreadCount.value - 1)
-  } catch {}
+  if (!n.read_at) {
+    try {
+      await api.put(`/notifications/${n.id}/read`)
+      n.read_at = new Date().toISOString()
+      unreadCount.value = Math.max(0, unreadCount.value - 1)
+    } catch {}
+  }
+  navigateForNotification(n)
 }
 
 async function markAllRead() {
