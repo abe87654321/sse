@@ -3,6 +3,10 @@ import type { IExpenseRepo, ExpenseQuery } from '@sse/core';
 import { buildStatisticsPredicate } from '@sse/core';
 import { pool } from '../connection';
 import type { Queryable } from '../transaction';
+import {
+  buildEmployeeExpenseFilter,
+  buildExpenseOrderBy,
+} from './expense-query-sql';
 
 const CATEGORY_NAMES_SQL = `COALESCE(
   (SELECT array_agg(DISTINCT ec.name ORDER BY ec.name)
@@ -92,7 +96,8 @@ export class PgExpenseRepo implements IExpenseRepo {
            FROM expense_reports er
            JOIN users u ON u.id = er.user_id
           ${where}
-          ORDER BY er.created_at DESC LIMIT $${idx++} OFFSET $${idx++}`,
+          ${buildExpenseOrderBy(query)}
+          LIMIT $${idx++} OFFSET $${idx++}`,
         [...values, pageSize, offset]
       ),
       pool.query(`SELECT COUNT(*) FROM expense_reports er ${where}`, values),
@@ -131,34 +136,29 @@ export class PgExpenseRepo implements IExpenseRepo {
   }
 
   async findManyByUser(userId: string, query: ExpenseQuery): Promise<{ results: ExpenseReport[]; total: number }> {
-    const conditions: string[] = [`er.user_id = $1`];
-    const values: any[] = [userId];
-    let idx = 2;
-
-    if (query.dateFrom) { conditions.push(`er.created_at >= $${idx++}`); values.push(query.dateFrom); }
-    if (query.dateTo) { conditions.push(`er.created_at <= $${idx++}`); values.push(query.dateTo); }
-    if (query.status) { conditions.push(`er.status = $${idx++}`); values.push(query.status); }
-    if (query.keyword) {
-      conditions.push(`(er.serial_no ILIKE $${idx} OR er.title ILIKE $${idx})`);
-      values.push(`%${query.keyword}%`);
-      idx++;
-    }
-
-    const where = `WHERE ${conditions.join(' AND ')}`;
+    const filter = buildEmployeeExpenseFilter(userId, query);
     const page = query.page || 1;
     const pageSize = query.pageSize || 20;
     const offset = (page - 1) * pageSize;
+    const orderBy = buildExpenseOrderBy(query);
+
+    const limitParam = filter.values.length + 1;
+    const offsetParam = filter.values.length + 2;
 
     const [dataRes, countRes] = await Promise.all([
       pool.query(
         `SELECT er.*, u.name AS applicant_name, ${CATEGORY_NAMES_SQL} AS category_names
            FROM expense_reports er
            JOIN users u ON u.id = er.user_id
-          ${where}
-          ORDER BY er.created_at DESC LIMIT $${idx++} OFFSET $${idx++}`,
-        [...values, pageSize, offset]
+          ${filter.sql}
+          ${orderBy}
+          LIMIT $${limitParam} OFFSET $${offsetParam}`,
+        [...filter.values, pageSize, offset],
       ),
-      pool.query(`SELECT COUNT(*) FROM expense_reports er ${where}`, values),
+      pool.query(
+        `SELECT COUNT(*) FROM expense_reports er ${filter.sql}`,
+        filter.values,
+      ),
     ]);
 
     return {
