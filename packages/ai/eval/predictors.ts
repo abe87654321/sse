@@ -46,6 +46,10 @@ export function createTextPredictor(categories: PromptCategory[]): TextPredictor
 }
 
 export function createInvoicePredictor(providerName: string): InvoicePredictor {
+  if (!['mineru', 'paddle', 'vision'].includes(providerName)) {
+    throw new Error(`Unknown OCR provider: ${providerName}. Use mineru, paddle, or vision.`);
+  }
+
   let engine: InvoiceOCREngine;
 
   if (providerName === 'paddle') {
