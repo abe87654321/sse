@@ -17,6 +17,8 @@
       <div class="header-actions">
         <template v-if="viewerActions">
           <button v-if="viewerActions.canEdit" class="btn-secondary btn-sm" @click="$router.push(`/expenses/${report.id}/edit`)">编辑</button>
+          <button v-if="viewerActions.canCopy" class="btn-secondary btn-sm" @click="copyToNew">复制为一单</button>
+          <button v-if="viewerActions.canWithdraw" class="btn-danger-outline btn-sm" @click="confirmAction = 'withdraw'">撤回</button>
           <button v-if="viewerActions.canDelete" class="btn-danger-outline btn-sm" @click="confirmAction = 'delete'" :disabled="deleting">{{ deleting ? '删除中...' : '删除' }}</button>
           <button v-if="viewerActions.canSubmit" class="btn-primary btn-sm" @click="handleSubmit">提交审批</button>
           <button v-if="viewerActions.canApprove" class="btn-primary btn-sm" style="background: linear-gradient(135deg, var(--accent-mint), #69db7c);" @click="handleApprove">审批通过</button>
@@ -29,12 +31,15 @@
     <div v-if="confirmAction" class="confirm-overlay" @click.self="confirmAction = null">
       <div class="confirm-dialog">
         <h3 v-if="confirmAction === 'delete'">确认删除</h3>
+        <h3 v-else-if="confirmAction === 'withdraw'">确认撤回</h3>
         <h3 v-else>驳回原因</h3>
         <p v-if="confirmAction === 'delete'" style="color:var(--text-secondary);margin-bottom:16px;">确认删除该报销记录？此操作不可撤销。</p>
+        <p v-else-if="confirmAction === 'withdraw'" style="color:var(--text-secondary);margin-bottom:16px;">撤回后状态回到草稿，审批记录将清空。</p>
         <textarea v-if="confirmAction === 'reject'" v-model="rejectComment" placeholder="请输入驳回原因" rows="3"></textarea>
         <div class="confirm-actions">
           <button class="btn-secondary btn-sm" @click="confirmAction = null; rejectComment = ''">取消</button>
           <button v-if="confirmAction === 'delete'" class="btn-danger btn-sm" @click="execDelete">确认删除</button>
+          <button v-else-if="confirmAction === 'withdraw'" class="btn-danger btn-sm" @click="execWithdraw">确认撤回</button>
           <button v-else class="btn-danger btn-sm" @click="execReject" :disabled="!rejectComment.trim()">确认驳回</button>
         </div>
       </div>
@@ -176,6 +181,7 @@ import VerificationHistory from '../components/VerificationHistory.vue'
 import PaymentDialog from '../components/PaymentDialog.vue'
 import PaymentReceiptPanel from '../components/PaymentReceiptPanel.vue'
 import { apiErrorMessage, downloadFile } from '../utils/download'
+import { buildExpenseCopy, saveExpenseCopy } from '../utils/expense-copy'
 
 const route = useRoute()
 const router = useRouter()
@@ -203,9 +209,13 @@ const loading = ref(true)
 const report = ref<Report | null>(null)
 const categories = ref<Category[]>([])
 const timeline = ref<Array<{ title: string; desc: string; time: string; rule?: string; done: boolean; active: boolean }>>([])
-const viewerActions = ref<{ canEdit: boolean; canSubmit: boolean; canDelete: boolean; canApprove: boolean; canReject: boolean; canPay: boolean; canManagePayment?: boolean } | null>(null)
+const viewerActions = ref<{
+  canEdit: boolean; canSubmit: boolean; canDelete: boolean; canApprove: boolean;
+  canReject: boolean; canPay: boolean; canManagePayment?: boolean;
+  canWithdraw?: boolean; canCopy?: boolean;
+} | null>(null)
 const deleting = ref(false)
-const confirmAction = ref<'delete' | 'reject' | null>(null)
+const confirmAction = ref<'delete' | 'reject' | 'withdraw' | null>(null)
 const rejectComment = ref('')
 const showPayDialog = ref(false)
 const showEditDialog = ref(false)
@@ -260,6 +270,34 @@ async function execDelete() {
   } finally {
     deleting.value = false
   }
+}
+
+async function execWithdraw() {
+  confirmAction.value = null
+  try {
+    await api.post(`/expenses/${route.params.id}/withdraw`)
+    await loadReport()
+  } catch (e: any) {
+    alert(e?.response?.data?.error?.message || '撤回失败')
+  }
+}
+
+function copyToNew() {
+  if (!report.value) return
+  const today = new Date().toISOString().slice(0, 10)
+  const copy = buildExpenseCopy(
+    {
+      title: report.value.title,
+      items: report.value.items.map((item) => ({
+        categoryId: item.categoryId,
+        amount: item.amount,
+        description: item.description,
+      })),
+    },
+    today,
+  )
+  saveExpenseCopy(copy)
+  router.push('/expenses/new')
 }
 
 async function execReject() {

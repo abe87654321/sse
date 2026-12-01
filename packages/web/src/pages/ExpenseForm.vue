@@ -356,6 +356,7 @@ import {
   saveDraftFiles,
   type DraftFields,
 } from '../utils/expense-draft'
+import { clearExpenseCopy, loadExpenseCopy } from '../utils/expense-copy'
 
 const router = useRouter()
 const route = useRoute()
@@ -929,6 +930,22 @@ onMounted(async () => {
     }
   }
   draftReady = true
+
+  if (isDraftEnabled()) {
+    if (!draftRestored.value) {
+      const copy = loadExpenseCopy()
+      if (copy && copy.items.length > 0) {
+        if (copy.title) form.title = copy.title
+        form.items = copy.items.map((item) => ({
+          categoryId: item.categoryId,
+          amount: item.amount,
+          expenseDate: item.expenseDate,
+          description: item.description || '',
+        }))
+      }
+    }
+    clearExpenseCopy()
+  }
 
   if (route.params.id) {
     try {
