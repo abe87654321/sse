@@ -1,6 +1,7 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import multer from 'multer';
 import { authMiddleware } from '@sse/auth';
+import { PgAiRunRepo, PgCategoryAliasRepo } from '@sse/db';
 import { AppError } from '../middleware/error';
 import {
   createFillProvider,
@@ -49,6 +50,44 @@ router.get(
         history: isAdmin ? loadTestHistory() : [],
       }),
     );
+  }),
+);
+
+const FEEDBACK_FIELDS = ['category', 'amount', 'date', 'description'] as const;
+
+router.post(
+  '/runs/:id/feedback',
+  asyncWrap(async (req, res) => {
+    const { itemIndex, field, suggested, accepted } = req.body ?? {};
+    if (
+      !Number.isInteger(itemIndex) ||
+      itemIndex < 0 ||
+      !FEEDBACK_FIELDS.includes(field)
+    ) {
+      throw new AppError(400, 'INVALID_PARAMS', '反馈字段不合法');
+    }
+
+    const runRepo = new PgAiRunRepo();
+    const run = await runRepo.findById(req.params.id);
+    if (!run) throw new AppError(404, 'NOT_FOUND', '识别记录不存在');
+    if (run.userId !== req.user!.userId) {
+      throw new AppError(403, 'FORBIDDEN', '无权反馈此识别记录');
+    }
+
+    const feedback = await runRepo.recordFeedback({
+      runId: run.id,
+      userId: req.user!.userId,
+      itemIndex,
+      field,
+      suggested: typeof suggested === 'string' ? suggested : null,
+      accepted: typeof accepted === 'string' ? accepted : null,
+    });
+
+    if (field === 'category' && typeof suggested === 'string' && typeof accepted === 'string') {
+      await new PgCategoryAliasRepo().learnAlias(accepted, suggested);
+    }
+
+    res.status(201).json(feedback);
   }),
 );
 
