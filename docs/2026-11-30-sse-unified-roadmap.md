@@ -16,7 +16,7 @@
 | 阶段 | 状态 | 说明 |
 |---|---|---|
 | Stage A（A1/A2a/A2b） | ✅ 已完成，已合并并推送 `master` | 限流/日志/指标 + `GET /ai/status` + 前端状态徽标/引导 + README 修正。过程记录：`docs/2026-11-30-sse-process.md` |
-| Stage B（B1–B4） | ✅ 代码已完成（分支 `feat/stage-b-capture-eval`，待合并/部署） | capture / 动态类别 / `ai_runs` / 评测基线 / 员工列表筛选。过程记录：`docs/2026-12-01-sse-process.md`；真实评测数据集待运营补齐 |
+| Stage B（B1–B4） | ✅ 已完成，已合并并推送 `master` | capture / 动态类别 / `ai_runs` / 评测基线 / 员工列表筛选。过程记录：`docs/2026-12-01-sse-process.md`；真实评测数据集待运营补齐 |
 | Stage C / D | 待开始 | 见下方阶段定义 |
 
 ---
@@ -179,10 +179,10 @@
 |---|---|
 | `2026-11-30-stage-a1-platform-foundation.md` | ✅ 已实现并合并 master（API 291 tests） |
 | `2026-11-30-stage-a2a-ai-capability-status.md` | ✅ A2a 后端 + A2b 前端 + README，已合并 master（API 291 / Web 147 tests） |
-| `2026-11-30-stage-b2-ai-runs.md` | ✅ 已实现（分支 `feat/stage-b-capture-eval`）：迁移 030 + 仓储 + 反馈 + 保留任务 |
-| `2026-11-30-stage-b1-capture.md` | ✅ 已实现：capture API + 动态类别 + 确认单 UI（flag 默认 off） |
-| `2026-11-30-stage-b3-eval-baseline.md` | ✅ 工具已实现；⏳ 真实数据集基线待跑（硬 gate 未判定） |
-| `2026-11-30-stage-b4-expense-list.md` | ✅ 已实现：员工列表筛选/排序/分页 |
+| `2026-11-30-stage-b2-ai-runs.md` | ✅ 已实现并合并 master：迁移 030 + 仓储 + 反馈 + 保留任务 |
+| `2026-11-30-stage-b1-capture.md` | ✅ 已实现并合并 master：capture API + 动态类别 + 确认单 UI（flag 默认 off） |
+| `2026-11-30-stage-b3-eval-baseline.md` | ✅ 工具已实现并合并 master；⏳ 真实数据集基线待跑（硬 gate 未判定） |
+| `2026-11-30-stage-b4-expense-list.md` | ✅ 已实现并合并 master：员工列表筛选/排序/分页 |
 | `stage-c1-auto-verification-risk.md` | 待编写 |
 | `stage-c2-approval-batch.md` | 待编写 |
 | `stage-c3-expense-policies.md` | 待编写 |

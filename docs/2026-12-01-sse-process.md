@@ -3,7 +3,7 @@
 > 对应 `docs/2026-11-30-sse-unified-roadmap.md` 的 **Stage B：Phase 1 + 1.5**。
 > 计划：`docs/superpowers/plans/2026-11-30-stage-b2-ai-runs.md`、`...-b1-capture.md`、`...-b3-eval-baseline.md`、`...-b4-expense-list.md`。
 > 执行方式：subagent-driven（每个任务独立实现 + spec review + code quality review）。
-> 分支：`feat/stage-b-capture-eval`（基于 `master`）。
+> 分支：`feat/stage-b-capture-eval`（基于 `master`），已合并并推送 `master`。
 
 ---
 
@@ -80,6 +80,55 @@ capture 上传 magic-byte/总量/base64 上限、评审单 Esc/状态重置、OC
 ---
 
 ## 三、部署与复测（**必须先迁移**）
+
+### 3.1 测试机执行命令（复制粘贴）
+
+```bash
+# 1) 登录测试机并拉取 master
+ssh szl@192.168.3.107
+cd ~/projects/sse
+git fetch origin && git pull --ff-only
+
+# 2) 安装依赖并构建（Web 的 VITE_* 是构建期变量，先确认 .env 再 build）
+pnpm install --frozen-lockfile
+pnpm -r build
+
+# 3) 执行迁移 030（必须先于新 API 启动）
+DB_PORT=5433 pnpm --filter @sse/db migrate
+
+# 4) 验证迁移
+docker compose exec -T postgres psql -U sse -d sse -c "\d ai_runs"
+docker compose exec -T postgres psql -U sse -d sse -c "SELECT count(*) FROM expense_category_aliases;"
+#    期望：ai_runs 存在；alias 数量 ≥ 37
+
+# 5) 重启 API / Web / MCP（按现网方式，三选一）
+#    生产：重启 `node packages/api/dist/index.js`；重新发布 packages/web/dist
+#    开发：Ctrl+C 后重新 `pnpm dev`
+#    systemd/容器：重启对应的 api / web / mcp 服务
+
+# 6) 冒烟
+curl -s http://127.0.0.1:3000/health
+curl -s http://127.0.0.1:3000/ai/status -H "Authorization: Bearer <ADMIN_TOKEN>"
+```
+
+PowerShell（若测试机是 Windows）：
+
+```powershell
+$env:DB_PORT='5433'; pnpm --filter @sse/db migrate
+```
+
+灰度开启采集（写入 `.env` 后**重新 build Web**并重启 API）：
+
+```dotenv
+AI_CAPTURE_V2=true
+VITE_AI_CAPTURE_V2=true
+COMPANY_TAX_ID=<企业税号>
+```
+
+> `AI_CAPTURE_V2` 关闭时 `POST /ai/capture` 返回 503 `AI_CAPTURE_DISABLED`；旧 `/ai/parse*` 不受影响。
+> `VITE_AI_CAPTURE_V2` 只影响 Web 是否显示 `CaptureWorkbench`；未开启时保留旧 AI 卡片。
+
+（以下为人工复测要点，命令仅供快速检查。）
 
 ```bash
 git fetch origin && git pull --ff-only
