@@ -161,9 +161,9 @@ export function extractInvoiceDataFromMarkdown(markdown: string, fileName?: stri
 
   const invoiceNo =
     findFirst(flat, [
-      /(?:发票号码|发票代码|发票号|回单编号|业务回单号|流水号|凭证号|Invoice\s*No\.?)[\s:：]*([A-Za-z0-9]{8,30})/i,
+      /(?:发票号码|发票号|回单编号|业务回单号|流水号|凭证号|Invoice\s*No\.?)[\s:：]*([A-Za-z0-9]{8,30})/i,
     ])
-    || lineValue(text, ['发票号码', '发票代码', 'InvoiceNo', '回单编号', '业务回单号', '流水号', '凭证号'])
+    || lineValue(text, ['发票号码', '发票号', 'InvoiceNo', '回单编号', '业务回单号', '流水号', '凭证号'])
     || invoiceNumberFromFileName(fileName);
 
   const invoiceDate = normalizeDate(
@@ -211,8 +211,29 @@ export function extractInvoiceDataFromMarkdown(markdown: string, fileName?: stri
         ])
       );
 
+  const invoiceCode = findFirst(flat, [
+    /(?:发票代码)[\s:：]*([A-Za-z0-9]{10,20})/i,
+  ]) || lineValue(text, ['发票代码']);
+
+  const checkCode = (lineValue(text, ['校验码']) ?? '').replace(/\D/g, '').slice(-6) || undefined;
+
+  const buyerTaxId = lineValue(text, [
+    '购方纳税人识别号',
+    '购买方纳税人识别号',
+    '购方税号',
+    '购买方税号',
+  ]);
+
+  const invoiceType = findFirst(text, [
+    /(增值税专用发票|增值税普通发票|电子发票（专用发票）|电子发票（普通发票）|出租车票|机动车销售统一发票)/,
+  ]);
+
   return {
     invoiceNo,
+    invoiceCode,
+    checkCode,
+    buyerTaxId,
+    invoiceType,
     amount,
     totalAmount,
     invoiceDate,
@@ -245,6 +266,7 @@ function lineValue(text: string, keywords: string[]): string | undefined {
       if (!line.includes(keyword)) continue;
       const after = line.split(keyword)[1] || '';
       const cleaned = after
+        .replace(/^[\s:：]+/, '')
         .split('|')
         .map((part) => part.replace(/[*#]/g, '').trim())
         .find((part) => part.length > 0);
