@@ -60,9 +60,12 @@ export class PgAiRunRepo {
         input.latencyMs ?? null,
         input.inputHash ?? null,
         input.errorCode ?? null,
-        input.result === undefined ? null : JSON.stringify(input.result),
+        input.result == null ? null : JSON.stringify(input.result),
       ],
     );
+    if (!rows[0]) {
+      throw new Error('ai_runs INSERT RETURNING returned no row');
+    }
     return mapRun(rows[0]);
   }
 
