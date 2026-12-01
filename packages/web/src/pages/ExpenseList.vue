@@ -1,7 +1,7 @@
 <template>
   <div class="expense-list-page">
-    <div class="toolbar">
-      <select v-model="filters.status" class="filter-select">
+    <div class="toolbar toolbar-filters">
+      <select v-model="filters.status" class="filter-select" aria-label="状态">
         <option value="">全部状态</option>
         <option value="draft">草稿</option>
         <option value="pending">待审批</option>
@@ -9,7 +9,51 @@
         <option value="rejected">已驳回</option>
         <option value="paid">已付款</option>
       </select>
+
+      <select v-model="filters.categoryId" class="filter-select" aria-label="类别">
+        <option value="">全部类别</option>
+        <option v-for="category in categories" :key="category.id" :value="category.id">
+          {{ category.name }}
+        </option>
+      </select>
+
+      <input v-model="filters.dateFrom" type="date" class="filter-date" aria-label="开始日期" />
+      <span class="filter-dash">–</span>
+      <input v-model="filters.dateTo" type="date" class="filter-date" aria-label="结束日期" />
+
+      <input
+        v-model="filters.amountMin"
+        type="number"
+        min="0"
+        step="0.01"
+        class="filter-amount"
+        placeholder="最低金额"
+        aria-label="最低金额"
+      />
+      <span class="filter-dash">–</span>
+      <input
+        v-model="filters.amountMax"
+        type="number"
+        min="0"
+        step="0.01"
+        class="filter-amount"
+        placeholder="最高金额"
+        aria-label="最高金额"
+      />
+
       <input v-model="filters.keyword" type="text" placeholder="搜索编号或标题..." class="search-input" />
+
+      <select v-model="filters.sortBy" class="filter-select" aria-label="排序字段">
+        <option value="createdAt">按提交时间</option>
+        <option value="amount">按金额</option>
+      </select>
+      <select v-model="filters.sortOrder" class="filter-select" aria-label="排序方向">
+        <option value="desc">从大到小 / 从新到旧</option>
+        <option value="asc">从小到大 / 从旧到新</option>
+      </select>
+
+      <button type="button" class="btn-secondary btn-sm" @click="resetFilters">清除筛选</button>
+
       <div class="toolbar-spacer"></div>
       <button class="btn-primary" @click="$router.push('/expenses/new')">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
@@ -101,14 +145,19 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, onMounted, onBeforeUnmount, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import api from '../api/index'
+import {
+  DEFAULT_EXPENSE_LIST_FILTERS,
+  buildExpenseListParams,
+} from '../utils/expense-list-query'
 
 const statusLabels: Record<string, string> = {
-  draft: '草稿', pending: '待审批', approved: '已通过', rejected: '已驳回', paid: '已付款'
+  draft: '草稿', pending: '待审批', approved: '已通过', rejected: '已驳回', paid: '已付款',
 }
 
-const filters = reactive({ status: '', keyword: '' })
+const filters = reactive({ ...DEFAULT_EXPENSE_LIST_FILTERS })
+const categories = ref<Array<{ id: string; name: string }>>([])
 const page = ref(1)
 const pageSize = 20
 const total = ref(0)
@@ -129,10 +178,9 @@ let searchTimer: ReturnType<typeof setTimeout> | null = null
 async function fetchExpenses() {
   loading.value = true
   try {
-    const params: Record<string, string | number> = { page: page.value, pageSize }
-    if (filters.status) params.status = filters.status
-    if (filters.keyword.trim()) params.keyword = filters.keyword.trim()
-    const res = await api.get('/expenses', { params })
+    const res = await api.get('/expenses', {
+      params: buildExpenseListParams(filters, page.value, pageSize),
+    })
     expenses.value = res.data.results || []
     total.value = res.data.total || 0
   } catch {
@@ -143,24 +191,61 @@ async function fetchExpenses() {
   }
 }
 
+async function loadCategories() {
+  try {
+    const res = await api.get('/categories')
+    categories.value = res.data || []
+  } catch {
+    categories.value = []
+  }
+}
+
+function scheduleFetch() {
+  if (searchTimer) clearTimeout(searchTimer)
+  searchTimer = setTimeout(fetchExpenses, 250)
+}
+
 function goToPage(next: number) {
   if (next < 1 || next > totalPages.value || next === page.value) return
   page.value = next
   fetchExpenses()
 }
 
-watch(() => filters.status, () => {
+function resetFilters() {
+  Object.assign(filters, DEFAULT_EXPENSE_LIST_FILTERS)
   page.value = 1
   fetchExpenses()
-})
+}
 
-watch(() => filters.keyword, () => {
-  page.value = 1
-  if (searchTimer) clearTimeout(searchTimer)
-  searchTimer = setTimeout(fetchExpenses, 300)
-})
+watch(
+  () => [
+    filters.status,
+    filters.categoryId,
+    filters.dateFrom,
+    filters.dateTo,
+    filters.amountMin,
+    filters.amountMax,
+    filters.sortBy,
+    filters.sortOrder,
+  ],
+  () => {
+    page.value = 1
+    fetchExpenses()
+  },
+)
 
-onMounted(fetchExpenses)
+watch(
+  () => filters.keyword,
+  () => {
+    page.value = 1
+    scheduleFetch()
+  },
+)
+
+onMounted(() => {
+  void loadCategories()
+  void fetchExpenses()
+})
 
 onBeforeUnmount(() => {
   if (searchTimer) clearTimeout(searchTimer)
@@ -256,5 +341,19 @@ onBeforeUnmount(() => {
   .data-table td[colspan]::before { display: none; }
   .data-table td .category-tags { max-width: none; justify-content: flex-end; }
   .pagination { justify-content: center; }
+}
+.toolbar-filters { flex-wrap: wrap; }
+.filter-date,
+.filter-amount { width: auto; min-width: 130px; }
+.filter-amount { min-width: 100px; }
+.filter-dash { color: var(--text-muted); font-size: 0.8rem; }
+
+@media (max-width: 900px) {
+  .toolbar-filters { gap: 8px; }
+  .toolbar-filters .filter-select,
+  .toolbar-filters .filter-date,
+  .toolbar-filters .filter-amount,
+  .toolbar-filters .search-input { flex: 1 1 45%; width: auto; min-width: 0; }
+  .filter-dash { display: none; }
 }
 </style>
