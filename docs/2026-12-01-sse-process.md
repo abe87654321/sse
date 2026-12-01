@@ -207,7 +207,7 @@ AI_RUN_RETENTION_INTERVAL_MS=21600000
 |---|---|---|---|
 | C1 | `stage-c1-auto-verification-risk.md` | ✅ 已完成（见 §4.4） | 明细 ¥580/发票 ¥600 提交 409；审批端看到差异；通用确认率下降 |
 | C2 | `stage-c2-approval-batch.md` | ✅ 已完成（见 §4.5） | 批量部分失败可展示；审批中位 ≤ 24h |
-| C3 | `stage-c3-expense-policies.md` | 迁移 `031_expense_policies.sql`；`evaluatePolicies`；`POST /expenses/:id/policy-check`；确认单/审批摘要政策分组 | 政策版本可追溯；表空/评估失败不阻断；先 warning 后 blocking |
+| C3 | `stage-c3-expense-policies.md` | ✅ 已完成（见 §4.6） | 政策版本可追溯；表空/评估失败不阻断；先 warning 后 blocking |
 | C4 | `stage-c4-closure.md` | 通知深链、`POST /expenses/:id/withdraw`、复制上次报销 | 深链跳转正确；撤回边界正确；复制不复制敏感附件 |
 | C5 | `stage-c5-audit-hardening.md` | 迁移 `032_payment_audit_restrict.sql` + 删除/匿名化策略 | **先定决策**：硬删用户是否保留已付款单据（匿名化/tombstone），不得简单 FK 翻转 |
 
@@ -280,7 +280,40 @@ pnpm -r --workspace-concurrency=1 test -> 12/12 包通过
 ```
 新增测试：`approval-list-risk`（core）、`approvals-pending-enrich`、`approvals-batch`（api）、`ApprovalRiskBadge`、`ApprovalsBatch`（web）。
 
-**下一步：** C3（费用政策 `031_expense_policies.sql` + `evaluatePolicies` + `POST /expenses/:id/policy-check`）。先 warning 后 blocking，表空/评估失败不阻断。
+### 4.6 C3 已完成（费用政策预检）
+
+计划：`docs/superpowers/plans/2026-12-01-stage-c3-expense-policies.md`。
+
+| 层 | 变更 |
+|---|---|
+| db | 迁移 `031_expense_policies.sql`（scope/rule_type/severity/version/effective 窗口）；`PgExpensePolicyRepo.listActive/listAll` |
+| shared | `ExpensePolicy` / `PolicyCheck` / `PolicyCheckResult` / `PolicyVersionRef` |
+| core | `evaluatePolicies`：按 `rule_type` 取最具体规则（category>department>global）；支持 `single_limit`、`category_cap`(单笔)、`receipt_required`、`per_diem`(dailyLimit)、`weekend`；返回 `status/checks/policyVersions` |
+| api | `services/policy-check`：加载明细/发票存在性/部门 + 生效政策；表空/异常 → `degraded` pass，绝不阻断；`POLICY_PRECHECK!=='true'` 直接 degraded |
+| api | `POST /expenses/:id/policy-check`（200 即使 blocked）；提交时复用：`blocking` → 409 `POLICY_BLOCKED`（`details.checks`），`warning` 放行并在响应带 `policyStatus/policyChecks/policyVersions` |
+| web | `PolicyCheckList`（通过/N 项提醒/N 项阻断 + 版本）；表单保存后/提交 409 展示并禁用提交；审批详情加载时展示政策分组 |
+
+**新增环境变量：**
+```dotenv
+POLICY_PRECHECK=true            # 服务端：开启政策评估与阻断
+VITE_POLICY_PRECHECK=true       # Web 构建期：显示政策预检 UI
+```
+
+**决策 / 简化：**
+- severity 来自政策行；任一 `blocking` → blocked，否则任一 `warning` → warning，info 不影响状态。
+- `per_diem` 用 `dailyLimit`（城市档位/晚数未实现）；`category_cap` 仅 `perItemLimit`（月度上限未实现）；`weekend` 按周六/周日。
+- C3 **不**要求 warning 勾选确认（`POLICY_ACK_REQUIRED` 暂缓）；不做管理员 CRUD；不落库提交时版本（审批详情为实时评估）——均记为遗留。
+- `ai_runs` 不记录政策（确定性业务数据）。
+
+**验证（2026-12-01）：**
+```text
+pnpm -r build -> 12/12 通过
+api 单 worker（--runInBand）-> 53 suites / 335 tests 通过
+core +11（policy-evaluator）；db +5（migration-031、pg-expense-policy-repo）；web +PolicyCheckList
+```
+注：API 套件在并行 jest worker 下偶发“Test suite failed to run”（资源/缓存抖动，单跑均通过）；验收建议 `pnpm --filter @sse/api exec jest --runInBand`。
+
+**下一步：** C4（通知深链、`POST /expenses/:id/withdraw`、复制上次报销）。
 
 ---
 
