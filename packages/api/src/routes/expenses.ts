@@ -120,6 +120,8 @@ router.get(
       keyword: req.query.keyword as string | undefined,
       page: req.query.page ? Number(req.query.page) : 1,
       pageSize: req.query.pageSize ? Number(req.query.pageSize) : 20,
+      sortBy: req.query.sortBy === 'amount' ? 'amount' : req.query.sortBy === 'createdAt' ? 'createdAt' : undefined,
+      sortOrder: req.query.sortOrder === 'asc' ? 'asc' : req.query.sortOrder === 'desc' ? 'desc' : undefined,
     };
 
     // applicantName → applicantId (search by applicant name)
@@ -200,8 +202,7 @@ router.get(
         total: parseInt(countRes.rows[0].count, 10),
       };
     } else {
-      query.applicantId = userId;
-      result = await expenseRepo.findMany(query);
+      result = await expenseRepo.findManyByUser(userId, query);
     }
 
     res.json({
