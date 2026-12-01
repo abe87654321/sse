@@ -5,7 +5,9 @@
   "types": "dist/index.d.ts",
   "scripts": {
     "build": "tsc",
-    "test": "jest"
+    "test": "jest",
+    "test:eval": "jest --config jest.eval.config.js",
+    "typecheck:eval": "tsc --noEmit -p eval/tsconfig.json"
   },
   "dependencies": {
     "@napi-rs/canvas": "0.1.80",
