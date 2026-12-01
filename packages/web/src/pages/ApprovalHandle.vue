@@ -136,6 +136,14 @@
             @verify="runVerification"
           />
 
+          <PolicyCheckList
+            v-if="policyEnabled && policyResult"
+            :status="policyResult.status"
+            :checks="policyResult.checks"
+            :policy-versions="policyResult.policyVersions"
+            :degraded="policyResult.degraded"
+          />
+
           <ApprovalTimeline :items="timeline" :rule-name="timeline.length > 0 ? timeline[0].rule : ''" />
 
           <div class="card">
@@ -172,6 +180,7 @@ import api from '../api/index'
 import ApprovalTimeline from '../components/ApprovalTimeline.vue'
 import InvoiceVerificationPanel from '../components/InvoiceVerificationPanel.vue'
 import VerificationDiff from '../components/VerificationDiff.vue'
+import PolicyCheckList from '../components/PolicyCheckList.vue'
 import PaymentDialog from '../components/PaymentDialog.vue'
 import { apiErrorMessage, downloadFile } from '../utils/download'
 
@@ -193,6 +202,8 @@ const viewerActions = ref<{ canEdit: boolean; canSubmit: boolean; canDelete: boo
 const categories = ref<any[]>([])
 const verification = ref<any>(null)
 const verifying = ref(false)
+const policyEnabled = import.meta.env.VITE_POLICY_PRECHECK === 'true'
+const policyResult = ref<any>(null)
 const showAckDialog = ref(false)
 const ackChecked = ref(false)
 const ackMessage = ref('')
@@ -339,6 +350,15 @@ async function loadReport() {
     verification.value = data.verificationSummary || null
     viewerActions.value = data.viewerActions || null
     applicantName.value = data.report?.applicantName || ''
+
+    if (policyEnabled) {
+      try {
+        const policyRes = await api.post(`/expenses/${route.params.reportId}/policy-check`)
+        policyResult.value = policyRes.data
+      } catch {
+        policyResult.value = { status: 'pass', checks: [], policyVersions: [], degraded: true }
+      }
+    }
 
     try {
       const catRes = await api.get('/categories')

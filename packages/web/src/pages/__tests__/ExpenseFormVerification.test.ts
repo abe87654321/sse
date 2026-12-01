@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 
@@ -79,6 +79,7 @@ function mountPage(verificationSummary: any) {
 }
 
 beforeEach(() => {
+  vi.stubEnv('VITE_POLICY_PRECHECK', 'true')
   mocks.get.mockReset()
   mocks.post.mockReset()
   mocks.put.mockReset()
@@ -87,6 +88,10 @@ beforeEach(() => {
   draftMocks.loadDraftFields.mockReturnValue(null)
   draftMocks.loadDraftFiles.mockReset()
   draftMocks.loadDraftFiles.mockResolvedValue([])
+})
+
+afterEach(() => {
+  vi.unstubAllEnvs()
 })
 
 describe('ExpenseForm verification gate', () => {
@@ -136,6 +141,40 @@ describe('ExpenseForm verification gate', () => {
     expect(diff.exists()).toBe(true)
     expect(diff.text()).toContain('发票金额与明细一致')
     expect(diff.text()).toContain('¥580.00')
+    expect(wrapper.find('[data-test="submit-expense"]').attributes('disabled')).toBeDefined()
+  })
+
+  it('shows blocking policies from a 409 and disables submit', async () => {
+    const wrapper = mountPage(null)
+    await flushPromises()
+
+    mocks.put.mockResolvedValue({ data: {} })
+    mocks.post.mockRejectedValue({
+      response: {
+        status: 409,
+        data: {
+          error: {
+            code: 'POLICY_BLOCKED',
+            message: '存在政策阻断项，请先处理',
+            details: {
+              status: 'blocked',
+              checks: [
+                { code: 'single_limit', label: '单笔上限', severity: 'blocking', message: '单笔金额 ¥5000.00 超过上限 ¥3000.00', policyVersion: 1 },
+              ],
+              policyVersions: [{ policyId: 'p1', version: 1 }],
+            },
+          },
+        },
+      },
+    })
+
+    await wrapper.find('[data-test="submit-expense"]').trigger('click')
+    await flushPromises()
+
+    const policy = wrapper.find('[data-test="policy-check"]')
+    expect(policy.exists()).toBe(true)
+    expect(policy.text()).toContain('1 项阻断')
+    expect(policy.text()).toContain('单笔上限')
     expect(wrapper.find('[data-test="submit-expense"]').attributes('disabled')).toBeDefined()
   })
 })

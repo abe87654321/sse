@@ -298,6 +298,14 @@
         <VerificationDiff v-if="diffChecks.length" :checks="diffChecks" data-test="verification-diff" />
       </div>
 
+      <PolicyCheckList
+        v-if="policyEnabled && policyResult"
+        :status="policyResult.status"
+        :checks="policyResult.checks"
+        :policy-versions="policyResult.policyVersions"
+        :degraded="policyResult.degraded"
+      />
+
       <div v-if="error" class="error-msg">{{ error }}</div>
 
       <div class="form-footer">
@@ -306,8 +314,8 @@
           class="btn-primary"
           data-test="submit-expense"
           @click="handleSubmit"
-          :disabled="saving || verificationRisk === 'blocked'"
-          :title="verificationRisk === 'blocked' ? '存在阻断性差异，请先修改' : ''"
+          :disabled="saving || verificationRisk === 'blocked' || policyResult?.status === 'blocked'"
+          :title="verificationRisk === 'blocked' ? '存在阻断性差异，请先修改' : (policyResult?.status === 'blocked' ? '存在政策阻断项，请先修改' : '')"
         >{{ saving ? '提交中...' : '提交审批' }}</button>
       </div>
       <AiSetupGuide :open="aiGuideOpen" :status="aiStore.status" @close="aiGuideOpen = false" />
@@ -333,6 +341,7 @@ import CaptureWorkbench from '../components/CaptureWorkbench.vue'
 import CaptureReviewSheet from '../components/CaptureReviewSheet.vue'
 import VerificationBadge from '../components/VerificationBadge.vue'
 import VerificationDiff from '../components/VerificationDiff.vue'
+import PolicyCheckList from '../components/PolicyCheckList.vue'
 import type { CaptureResult } from '../types/ai-capture'
 import { useAiStore } from '../stores/ai'
 import { isAiFeatureEnabled, type AiFeature } from '../utils/ai-status'
@@ -356,6 +365,8 @@ const expenseId = ref<string | null>(null)
 const verification = ref<any>(null)
 const verifying = ref(false)
 const serverChecks = ref<any[]>([])
+const policyEnabled = import.meta.env.VITE_POLICY_PRECHECK === 'true'
+const policyResult = ref<any>(null)
 const draftRestored = ref(false)
 let draftTimer: ReturnType<typeof setTimeout> | null = null
 let verifyTimer: ReturnType<typeof setTimeout> | null = null
@@ -1070,6 +1081,16 @@ async function runVerification(force = false, cause?: 'invoice_uploaded' | 'item
   }
 }
 
+async function runPolicy() {
+  if (!policyEnabled || !expenseId.value) return
+  try {
+    const res = await api.post(`/expenses/${expenseId.value}/policy-check`)
+    policyResult.value = res.data
+  } catch {
+    policyResult.value = { status: 'pass', checks: [], policyVersions: [], degraded: true }
+  }
+}
+
 async function downloadInvoice(invoice: InvoiceInfo) {
   try {
     await downloadFile(
@@ -1124,6 +1145,7 @@ async function handleSave() {
     if (expenseId.value && panelInvoices.value.length > 0) {
       void runVerification(false)
     }
+    void runPolicy()
     clearDraftAfterSave()
   } catch (e: any) {
     error.value = e?.response?.data?.error?.message || e?.message || '保存失败'
@@ -1190,6 +1212,16 @@ async function handleSubmit() {
       serverChecks.value = details.checks || []
       if (details.verificationSummary) verification.value = details.verificationSummary
       error.value = err.message || '存在阻断性差异，请先处理'
+      return
+    }
+    if (e?.response?.status === 409 && err?.code === 'POLICY_BLOCKED') {
+      const details = err.details || {}
+      policyResult.value = {
+        status: 'blocked',
+        checks: details.checks || [],
+        policyVersions: details.policyVersions || [],
+      }
+      error.value = err.message || '存在政策阻断项，请先处理'
       return
     }
     error.value = err?.message || e?.message || '提交失败'
