@@ -120,9 +120,8 @@
                   <div class="delete-dropdown">
                     <button class="table-link btn-delete" @click="toggleDeleteMenu(u.id)">删除</button>
                     <div v-if="deleteMenuOpen === u.id" class="delete-menu" @mouseleave="deleteMenuOpen = null">
-                      <button @click="confirmDelete(u, 'hard')" :disabled="userRelatedCounts[u.id] > 0" :title="userRelatedCounts[u.id] > 0 ? '存在业务数据，无法硬删除' : ''">硬删除（无业务数据时可用）</button>
                       <button @click="confirmDelete(u, 'soft')">软删除（员工离职/失效）</button>
-                      <button @click="confirmDelete(u, 'cascade')">级联删除（彻底清除所有数据）</button>
+                      <button @click="confirmDelete(u, 'hard')">永久删除（擦除身份，保留已付款单据）</button>
                     </div>
                   </div>
                 </template>
@@ -572,22 +571,13 @@ function toggleDeleteMenu(userId: string) {
   deleteMenuOpen.value = deleteMenuOpen.value === userId ? null : userId
 }
 
-async function confirmDelete(u: any, type: 'hard' | 'soft' | 'cascade') {
+async function confirmDelete(u: any, type: 'hard' | 'soft') {
   deleteMenuOpen.value = null
   const confirmTexts: Record<string, string> = {
-    hard: '确定要永久删除该用户？',
+    hard: '确定要永久删除该用户？将擦除姓名/手机/邮箱等身份信息，已付款与审批单据会保留。',
     soft: '确定要删除该用户？删除后该用户无法登录和查看。',
-    cascade: '此操作将永久删除该用户及其所有报销单、审批记录、通知日志等数据，不可恢复！请输入用户名确认：'
   }
-  if (type === 'cascade') {
-    const input = prompt(confirmTexts[type])
-    if (input !== u.name) {
-      alert('用户名不匹配，操作已取消')
-      return
-    }
-  } else {
-    if (!confirm(confirmTexts[type])) return
-  }
+  if (!confirm(confirmTexts[type])) return
   try {
     await api.delete(`/admin/users/${u.id}`, { params: { type } })
     await Promise.all([fetchUsers(), fetchStats()])
