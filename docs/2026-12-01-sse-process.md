@@ -209,7 +209,7 @@ AI_RUN_RETENTION_INTERVAL_MS=21600000
 | C2 | `stage-c2-approval-batch.md` | ✅ 已完成（见 §4.5） | 批量部分失败可展示；审批中位 ≤ 24h |
 | C3 | `stage-c3-expense-policies.md` | ✅ 已完成（见 §4.6） | 政策版本可追溯；表空/评估失败不阻断；先 warning 后 blocking |
 | C4 | `stage-c4-closure.md` | ✅ 已完成（见 §4.7） | 深链跳转正确；撤回边界正确；复制不复制敏感附件 |
-| C5 | `stage-c5-audit-hardening.md` | 迁移 `032_payment_audit_restrict.sql` + 删除/匿名化策略 | **先定决策**：硬删用户是否保留已付款单据（匿名化/tombstone），不得简单 FK 翻转 |
+| C5 | `stage-c5-audit-hardening.md` | ✅ 已完成（tombstone，见 §4.8） | 已付款/审批证据保留；不得简单 FK 翻转 |
 
 ### 4.4 C1 已完成（提交即核对 + 审批风险）
 
@@ -342,7 +342,33 @@ core 12/103；db 30/112；notifications 4/35；ai 15/119；mcp 5/60；ontology 1
 api（--runInBand）54 suites / 339 tests
 ```
 
-**下一步：** C5（审计硬化：迁移 `032_payment_audit_restrict.sql` + 删除/匿名化策略）。**先定决策**：硬删用户是否保留已付款单据（匿名化 / tombstone）。
+### 4.8 C5 已完成（用户删除 tombstone 化 / 审计硬化）
+
+计划：`docs/superpowers/plans/2026-12-01-stage-c5-audit-hardening.md`。
+
+**决策：** 硬删用户采用 **tombstone**（保留已付款单据）——擦除身份、保留证据，不做物理删用户行。
+
+| 层 | 变更 |
+|---|---|
+| db | 迁移 `032_payment_audit_restrict.sql`：`approval_records.approver_id`、`payment_audit_logs.operator_id`、`payment_receipts.uploaded_by`、`expense_reports.paid_by/payment_updated_by` → `ON DELETE RESTRICT`；`users.parent_id` → `ON DELETE SET NULL` |
+| db | `PgUserRepo.tombstoneDelete`：只删「本人 `draft` 且无审批/无付款审计」的报销单（含明细/发票）；清理 mcp keys / identity mappings / department_approvers / ai_runs / notifications；用户行就地墓碑化（`name='已删除用户'`、`phone='deleted:<id>'`、`password_hash='!'`、`status='deleted'`），保留同一 id |
+| api | `DELETE /admin/users/:id`：`type=hard` 与旧 `cascade` 均走 tombstone；`soft` 不变；移除「有业务数据禁止硬删」限制 |
+| web | 管理端用户删除菜单改为「软删除 / 永久删除（擦除身份，保留已付款单据）」 |
+
+**保留 vs 删除：**
+- 保留（指向墓碑）：已付款/已审批报销单、明细、发票、`approval_records`、`payment_audit_logs`、`payment_receipts`、快照。
+- 删除：无审批/无付款证据的草稿、登录凭据类（mcp key/身份映射）、审批分配、AI 运行与反馈、通知。
+- 不设 `sse.allow_destructive_delete` 旁路；FK `RESTRICT` 防误删证据。
+
+**验证（2026-12-01）：**
+```text
+pnpm -r build -> 12/12 通过
+web 34 files；db 32/116；core 12/103；notifications 4/35；ai 15/119；mcp 5/60；ontology 18/182
+api（--runInBand）55 suites / 343 tests
+```
+新增测试：`migration-032`、`pg-user-repo-tombstone`（db）、`admin-user-tombstone`（api）。
+
+**Stage C（C1–C5）全部完成。** 后续可进入 Stage D（助手 D1 受 P1 真实评测基线约束；D2–D7 按路线图）。
 
 ---
 
