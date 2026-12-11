@@ -217,6 +217,8 @@ function scopePatterns(scope: Scope, entity: string): string[] {
         UNION
         { FILTER(${entity} = ${person}) }
         UNION
+        { ${entity} a <${sse('Department')}> . ${person} <${sse('belongsTo')}> ${entity} }
+        UNION
         ${referenceScopePatterns(entity).join('\n        UNION\n        ')}
         UNION
         ${childScopePatterns(entity, reportOwner).join('\n        UNION\n        ')}
