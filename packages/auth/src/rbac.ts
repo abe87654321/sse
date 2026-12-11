@@ -70,7 +70,11 @@ export function canViewReport(
   if (viewerRole === UserRole.AUDITOR) return true;
   // When approver assignments are supplied they replace the single home
   // department: the approver sees the union of the departments they approve.
-  if (viewerDepartments !== undefined) {
+  // Only department approvers use this override; other roles keep their
+  // normal rules (an employee with no assignments gets [] from the API
+  // principal loader and must still see their own reports).
+  if (viewerRole === UserRole.DEPT_APPROVER && viewerDepartments !== undefined) {
+    if (ownerId && ownerId === viewerId) return true;
     return !!ownerDept && viewerDepartments.includes(ownerDept);
   }
   // An approver without a department must not match owners that also lack one.

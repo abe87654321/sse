@@ -44,6 +44,25 @@ describe('RBAC', () => {
     expect(canViewReport(UserRole.DEPT_APPROVER, '', '', 'u1', 'u2')).toBe(false);
   });
 
+  it('employee can still view own report when the principal carries an empty approverDepartments', () => {
+    // The API principal loader returns [] (not undefined) for users without
+    // approver assignments; the ownership check must not be bypassed by it.
+    expect(canViewReport(UserRole.EMPLOYEE, 'tech', 'tech', 'u1', 'u1', [])).toBe(true);
+  });
+
+  it('employee cannot view another user report just because approverDepartments is present', () => {
+    expect(canViewReport(UserRole.EMPLOYEE, 'tech', 'sales', 'u2', 'u1', [])).toBe(false);
+    expect(canViewReport(UserRole.EMPLOYEE, 'tech', 'sales', 'u2', 'u1', ['tech'])).toBe(false);
+  });
+
+  it('department approver without assignments can still view own report', () => {
+    expect(canViewReport(UserRole.DEPT_APPROVER, 'tech', 'tech', 'u1', 'u1', [])).toBe(true);
+  });
+
+  it('department approver without assignments cannot view other department reports', () => {
+    expect(canViewReport(UserRole.DEPT_APPROVER, 'tech', 'sales', 'u2', 'u1', [])).toBe(false);
+  });
+
   it('multi-department approver sees the union of assigned departments', () => {
     expect(
       canViewReport(UserRole.DEPT_APPROVER, 'tech', 'sales', 'u1', 'u2', ['sales', 'ops'])
