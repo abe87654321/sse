@@ -2,7 +2,8 @@
 
 > 日期:2026-12-10 | 状态:**已完成(代码与自动化回归通过;测试机手工复验待做)** | 优先级:产品级(阻塞影响分析面板对目标用户可用)
 > 完成记录:设计 `docs/superpowers/specs/2026-12-10-approval-rule-scope-design.md`,
-> 证据 `docs/testing/approval-rule-scope.tdd.md`;RED `811ea06`,GREEN `32882f5`。
+> 证据 `docs/testing/approval-rule-scope.tdd.md`;RED `811ea06`,GREEN `32882f5`;
+> 同批补修员工本部门下拉(`e093446`/`07644c3`)。
 > 采用方案 A,并修正交接定位:`scopePatterns()` 与 `entityInScope()` 两处都已放行。
 > 来源:2026-12-10 影响分析面板升级(`365622e`)终审由独立审查者挖出;该轮按计划验收标准(「优雅降级」)接受,留作本跟进项。
 
