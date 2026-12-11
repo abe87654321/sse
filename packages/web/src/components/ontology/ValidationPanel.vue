@@ -9,6 +9,15 @@
 
     <form class="panel-form" @submit.prevent="runValidation">
       <label>
+        报销单
+        <select v-model="reportId" aria-label="报销单" class="input-sm" style="min-width: 220px;">
+          <option value="">不绑定单据（金额试算）</option>
+          <option v-for="r in reports" :key="r.id" :value="r.id">
+            {{ r.serialNo }} {{ r.title }}
+          </option>
+        </select>
+      </label>
+      <label>
         金额
         <input
           v-model.number="amount"
@@ -105,7 +114,8 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { onMounted, ref, watch } from 'vue'
+import api from '../../api/index'
 import { ontologyApi, type ValidateResult } from '../../api/ontology'
 import { localName } from './utils'
 
@@ -113,12 +123,39 @@ const emit = defineEmits<{
   (event: 'select', uri: string): void
 }>()
 
+interface ReportOption {
+  id: string
+  serialNo: string
+  title: string
+  totalAmount: number
+  status: string
+}
+
 const amount = ref<number | null>(null)
 const categoryId = ref('')
 const categoryName = ref('')
+const reportId = ref('')
+const reports = ref<ReportOption[]>([])
 const loading = ref(false)
 const error = ref<string | null>(null)
 const result = ref<ValidateResult | null>(null)
+
+onMounted(() => {
+  // 单据下拉按 /expenses 的角色分权自动过滤；加载失败时静默降级为金额试算模式。
+  api
+    .get('/expenses', { params: { page: 1, pageSize: 50 } })
+    .then((res) => {
+      reports.value = (res.data?.results as ReportOption[]) || []
+    })
+    .catch(() => {
+      reports.value = []
+    })
+})
+
+watch(reportId, (id) => {
+  const report = reports.value.find((r) => r.id === id)
+  if (report) amount.value = Number(report.totalAmount)
+})
 
 function errorMessage(err: unknown): string {
   const anyErr = err as {
@@ -150,6 +187,7 @@ async function runValidation(): Promise<void> {
     const name = categoryName.value.trim()
     const response = await ontologyApi.validate({
       amount: value,
+      ...(reportId.value ? { report_id: reportId.value } : {}),
       ...(id ? { category_id: id } : {}),
       ...(name ? { category_name: name } : {}),
     })

@@ -3,6 +3,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 
 const mocks = vi.hoisted(() => ({
   validate: vi.fn(),
+  apiGet: vi.fn(),
 }))
 
 vi.mock('../../../api/ontology', () => ({
@@ -10,6 +11,8 @@ vi.mock('../../../api/ontology', () => ({
     validate: mocks.validate,
   },
 }))
+
+vi.mock('../../../api/index', () => ({ default: { get: mocks.apiGet } }))
 
 import ValidationPanel from '../ValidationPanel.vue'
 
@@ -22,10 +25,35 @@ const emptyResult = {
   source: 'graph',
 }
 
+const sampleReports = [
+  { id: 'r1', serialNo: 'RE-20260101-001', title: '测试单据', totalAmount: 1200, status: 'draft' },
+]
+
+type CategoryOption = { id: string; name: string }
+
+function mockApiGet(overrides: {
+  reports?: typeof sampleReports
+  reportsError?: boolean
+  categories?: CategoryOption[]
+} = {}) {
+  const reports = overrides.reports ?? sampleReports
+  const categories = overrides.categories ?? []
+  mocks.apiGet.mockImplementation((url: string) => {
+    if (url === '/expenses') {
+      if (overrides.reportsError) return Promise.reject(new Error('boom'))
+      return Promise.resolve({ data: { results: reports, total: reports.length } })
+    }
+    if (url === '/categories') return Promise.resolve({ data: categories })
+    return Promise.reject(new Error('unexpected url ' + url))
+  })
+}
+
 describe('ValidationPanel', () => {
   beforeEach(() => {
     mocks.validate.mockReset()
     mocks.validate.mockResolvedValue({ data: emptyResult })
+    mocks.apiGet.mockReset()
+    mockApiGet()
   })
 
   it('maps the category ID and name to distinct validation fields', async () => {
@@ -56,5 +84,76 @@ describe('ValidationPanel', () => {
       amount: 88,
       category_name: '住宿',
     })
+  })
+
+  it('loads the first 50 expense reports on mount', async () => {
+    const wrapper = mount(ValidationPanel)
+    await flushPromises()
+    expect(mocks.apiGet).toHaveBeenCalledWith('/expenses', { params: { page: 1, pageSize: 50 } })
+  })
+
+  it('truncates the report dropdown to the 50 loaded options', async () => {
+    mockApiGet({
+      reports: Array.from({ length: 50 }, (_, i) => ({
+        id: `r${i}`,
+        serialNo: `RE-${i}`,
+        title: `单据 ${i}`,
+        totalAmount: i + 1,
+        status: 'draft',
+      })),
+    })
+    const wrapper = mount(ValidationPanel)
+    await flushPromises()
+    const options = wrapper.find('select[aria-label="报销单"]').findAll('option')
+    expect(options).toHaveLength(51)
+  })
+
+  it('selecting a report auto-fills the amount and sends report_id', async () => {
+    const wrapper = mount(ValidationPanel)
+    await flushPromises()
+    await wrapper.find('select[aria-label="报销单"]').setValue('r1')
+    expect((wrapper.find('input[aria-label="金额"]').element as HTMLInputElement).value).toBe('1200')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(mocks.validate).toHaveBeenCalledWith({ amount: 1200, report_id: 'r1' })
+  })
+
+  it('manual amount overrides the report total when edited after selection', async () => {
+    const wrapper = mount(ValidationPanel)
+    await flushPromises()
+    await wrapper.find('select[aria-label="报销单"]').setValue('r1')
+    await wrapper.find('input[aria-label="金额"]').setValue('999')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(mocks.validate).toHaveBeenCalledWith({ amount: 999, report_id: 'r1' })
+  })
+
+  it('does not send report_id when no report is selected', async () => {
+    const wrapper = mount(ValidationPanel)
+    await flushPromises()
+    await wrapper.find('input[aria-label="金额"]').setValue('88')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(mocks.validate).toHaveBeenCalledWith({ amount: 88 })
+  })
+
+  it('keeps manual mode working when /expenses fails to load', async () => {
+    mockApiGet({ reportsError: true })
+    const wrapper = mount(ValidationPanel)
+    await flushPromises()
+    await wrapper.find('input[aria-label="金额"]').setValue('50')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(mocks.validate).toHaveBeenCalledWith({ amount: 50 })
+  })
+
+  it('shows the backend error message when validate is rejected (403 out of scope)', async () => {
+    mocks.validate.mockRejectedValueOnce({ response: { data: { error: { message: '无权校验该报销单' } } } })
+    const wrapper = mount(ValidationPanel)
+    await flushPromises()
+    await wrapper.find('input[aria-label="金额"]').setValue('50')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.text()).toContain('无权校验该报销单')
   })
 })
