@@ -220,8 +220,24 @@ describe('ValidationPanel', () => {
     expect((wrapper.find('button[type="submit"]').element as HTMLButtonElement).disabled).toBe(false)
   })
 
-  it('shows the backend error message when validate is rejected (403 out of scope)', async () => {
+  it('shows the backend error message when validate is rejected (HTTP error contract)', async () => {
+    // 锁定 HTTP 错误体（4xx/5xx → error.message）的通用展示契约。
     mocks.validate.mockRejectedValueOnce({ response: { data: { error: { message: '无权校验该报销单' } } } })
+    const wrapper = mount(ValidationPanel)
+    await flushPromises()
+    await wrapper.find('input[aria-label="金额"]').setValue('50')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.text()).toContain('无权校验该报销单')
+  })
+
+  it('renders the out_of_scope issue when the backend answers 200 for a report outside the viewer scope', async () => {
+    // 真实后端行为：越权 report_id 不返回 403，而是 200 + out_of_scope issue（validateReportInvoices 的 isInScope 提前 return）。
+    mocks.validate.mockResolvedValueOnce({ data: {
+      ...emptyResult,
+      valid: false,
+      issues: [{ code: 'out_of_scope', message: '无权校验该报销单', evidence: ['https://sse.local/report/rX'] }],
+    } })
     const wrapper = mount(ValidationPanel)
     await flushPromises()
     await wrapper.find('input[aria-label="金额"]').setValue('50')
