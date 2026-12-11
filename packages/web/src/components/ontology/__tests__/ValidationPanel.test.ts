@@ -56,34 +56,27 @@ describe('ValidationPanel', () => {
     mockApiGet()
   })
 
-  it('maps the category ID and name to distinct validation fields', async () => {
+  it('lists /categories options and sends category_id when one is selected', async () => {
+    mockApiGet({ categories: [{ id: 'c1', name: '差旅' }] })
     const wrapper = mount(ValidationPanel)
-
-    await wrapper.find('input[aria-label="金额"]').setValue('1200')
-    await wrapper.find('input[aria-label="类别 ID"]').setValue('cat-1')
-    await wrapper.find('input[aria-label="类别名称"]').setValue('差旅')
+    await flushPromises()
+    expect(mocks.apiGet).toHaveBeenCalledWith('/categories')
+    const options = wrapper.find('select[aria-label="类别"]').findAll('option')
+    expect(options.map((o) => o.text())).toContain('差旅')
+    await wrapper.find('select[aria-label="类别"]').setValue('c1')
+    await wrapper.find('input[aria-label="金额"]').setValue('300')
     await wrapper.find('form').trigger('submit')
     await flushPromises()
-
-    expect(mocks.validate).toHaveBeenCalledWith({
-      amount: 1200,
-      category_id: 'cat-1',
-      category_name: '差旅',
-    })
+    expect(mocks.validate).toHaveBeenCalledWith({ amount: 300, category_id: 'c1' })
   })
 
-  it('does not send an empty category ID as a name', async () => {
+  it('submits without category_id when no category is selected', async () => {
     const wrapper = mount(ValidationPanel)
-
-    await wrapper.find('input[aria-label="金额"]').setValue('88')
-    await wrapper.find('input[aria-label="类别名称"]').setValue('住宿')
+    await flushPromises()
+    await wrapper.find('input[aria-label="金额"]').setValue('300')
     await wrapper.find('form').trigger('submit')
     await flushPromises()
-
-    expect(mocks.validate).toHaveBeenCalledWith({
-      amount: 88,
-      category_name: '住宿',
-    })
+    expect(mocks.validate).toHaveBeenCalledWith({ amount: 300 })
   })
 
   it('loads the first 50 expense reports on mount', async () => {

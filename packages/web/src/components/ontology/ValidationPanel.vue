@@ -30,22 +30,11 @@
         />
       </label>
       <label>
-        类别 ID
-        <input
-          v-model="categoryId"
-          class="input-sm"
-          placeholder="可选，如 category-id 或 URI"
-          aria-label="类别 ID"
-        />
-      </label>
-      <label>
-        类别名称
-        <input
-          v-model="categoryName"
-          class="input-sm"
-          placeholder="可选，如 差旅"
-          aria-label="类别名称"
-        />
+        类别
+        <select v-model="category" aria-label="类别" class="input-sm">
+          <option value="">全部类别（可选）</option>
+          <option v-for="c in categories" :key="c.id" :value="c.id">{{ c.name }}</option>
+        </select>
       </label>
       <button type="submit" class="btn-primary btn-sm" :disabled="loading || !amount">
         {{ loading ? '校验中...' : '校验' }}
@@ -131,9 +120,14 @@ interface ReportOption {
   status: string
 }
 
+interface CategoryOption {
+  id: string
+  name: string
+}
+
 const amount = ref<number | null>(null)
-const categoryId = ref('')
-const categoryName = ref('')
+const category = ref('')
+const categories = ref<CategoryOption[]>([])
 const reportId = ref('')
 const reports = ref<ReportOption[]>([])
 const loading = ref(false)
@@ -149,6 +143,14 @@ onMounted(() => {
     })
     .catch(() => {
       reports.value = []
+    })
+  api
+    .get('/categories')
+    .then((res) => {
+      categories.value = (res.data as CategoryOption[]) || []
+    })
+    .catch(() => {
+      categories.value = []
     })
 })
 
@@ -183,13 +185,10 @@ async function runValidation(): Promise<void> {
   loading.value = true
   error.value = null
   try {
-    const id = categoryId.value.trim()
-    const name = categoryName.value.trim()
     const response = await ontologyApi.validate({
       amount: value,
       ...(reportId.value ? { report_id: reportId.value } : {}),
-      ...(id ? { category_id: id } : {}),
-      ...(name ? { category_name: name } : {}),
+      ...(category.value ? { category_id: category.value } : {}),
     })
     result.value = response.data
   } catch (err) {
