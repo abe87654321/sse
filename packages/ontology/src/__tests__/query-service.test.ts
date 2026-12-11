@@ -566,6 +566,26 @@ describe('OntologyQueryService', () => {
     expect(await svc.getEntity('https://sse.local/report/r2', self)).toBeNull();
   });
 
+  it('lists only the employee own department in self scope', async () => {
+    const svc = await makeServiceWith(SELF_SCOPE_NQ);
+
+    const self = await svc.listEntities({
+      type: 'Department',
+      pageSize: 1000,
+      scope: { kind: 'self', userId: 'p1' },
+    });
+    expect(self.results.map((entity) => entity.uri)).toEqual(['https://sse.local/dept/tech']);
+
+    const departments = await svc.listEntities({
+      type: 'Department',
+      pageSize: 1000,
+      scope: { kind: 'departments', departments: ['技术部'] },
+    });
+    expect(departments.results.map((entity) => entity.uri)).toEqual([
+      'https://sse.local/dept/tech',
+    ]);
+  });
+
   it('allows internal callers to request more than the legacy 20-entity default', async () => {
     const ids = Array.from({ length: 25 }, (_, index) => `r${index + 1}`);
     const svc = await makeServiceWith(pagingNq(ids));

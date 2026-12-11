@@ -337,6 +337,14 @@ describe('ontology v2 routes', () => {
     });
   });
 
+  it('lists only the employee own department', async () => {
+    const res = await get('/ontology/entities?type=Department', employeeToken);
+    expect(res.status).toBe(200);
+    const body: any = await res.json();
+    expect(body.map((entity: any) => entity.uri)).toEqual(['https://sse.local/dept/tech']);
+    expect(body[0].properties).toMatchObject({ name: '技术部' });
+  });
+
   it('returns paged reports without a legacy type filter', async () => {
     const res = await post('/ontology/query', { page: 2, pageSize: 2 }, adminToken);
     expect(res.status).toBe(200);
