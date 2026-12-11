@@ -53,6 +53,17 @@ const NQ = `
 <https://sse.local/report/deleted> <${SSE}deletedAt> "2026-11-01T00:00:00Z" <urn:sse:history> .
 `;
 
+// Loaded only by the approval-rule visibility tests so the shared graph keeps
+// exercising the DB fallback path (an in-graph rule would switch validation to
+// `source: graph`).
+const RULE_NQ = `
+<https://sse.local/rule/ar1> <${RDF}type> <${SSE}ApprovalRule> <${DATA}> .
+<https://sse.local/rule/ar1> <${SSE}name> "差旅规则" <${DATA}> .
+<https://sse.local/rule/ar1> <${SSE}minAmount> "0" <${DATA}> .
+<https://sse.local/rule/ar1> <${SSE}maxAmount> "1000" <${DATA}> .
+<https://sse.local/rule/ar1> <${SSE}isActive> "true" <${DATA}> .
+`;
+
 const adminToken = signToken({ userId: 'admin', role: 'admin', department: '管理部' });
 const employeeToken = signToken({ userId: 'p1', role: 'employee', department: '技术部' });
 
@@ -162,6 +173,18 @@ describe('ontology v2 routes', () => {
       },
       body: JSON.stringify(body),
     })
+  }
+
+  async function withRules<T>(fn: () => Promise<T>): Promise<T> {
+    const ruleStore = new MemoryGraphStore()
+    await loadTBox(ruleStore)
+    await ruleStore.load(`${NQ}${RULE_NQ}`)
+    setGraphContext(ruleStore, pool)
+    try {
+      return await fn()
+    } finally {
+      setGraphContext(store, pool)
+    }
   }
 
   it('rejects unauthenticated requests', async () => {
@@ -285,6 +308,33 @@ describe('ontology v2 routes', () => {
     ]);
     expect(body[0]).toHaveProperty('properties');
     expect(body[0]).not.toHaveProperty('total');
+  });
+
+  it('lets employees list approval rules for impact simulation', async () => {
+    await withRules(async () => {
+      const res = await get('/ontology/entities?type=ApprovalRule', employeeToken);
+      expect(res.status).toBe(200);
+      const body: any = await res.json();
+      expect(Array.isArray(body)).toBe(true);
+      expect(body.map((entity: any) => entity.uri)).toEqual(['https://sse.local/rule/ar1']);
+      expect(body[0].properties).toMatchObject({ name: '差旅规则', isActive: 'true' });
+    });
+  });
+
+  it('keeps other departments out of employee approval-rule views', async () => {
+    await withRules(async () => {
+      const res = await get(
+        `/ontology/entities/${encodeURIComponent('https://sse.local/rule/ar1')}`,
+        employeeToken,
+      );
+      expect(res.status).toBe(200);
+
+      const report = await get(
+        `/ontology/entities/${encodeURIComponent('https://sse.local/report/r2')}`,
+        employeeToken,
+      );
+      expect(report.status).toBe(404);
+    });
   });
 
   it('returns paged reports without a legacy type filter', async () => {

@@ -1,6 +1,6 @@
 import { MemoryGraphStore } from '../graph/memory-store';
 import { loadTBox } from '../graph/ontology-loader';
-import { InvalidQueryError, OntologyQueryService } from '../query/query-service';
+import { InvalidQueryError, OntologyQueryService, type Scope } from '../query/query-service';
 
 const SSE = 'https://sse.local/ontology#';
 const RDF = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#';
@@ -144,6 +144,21 @@ const SELF_SCOPE_NQ = `${NQ}
 <https://sse.local/report/r1> <${SSE}hasApproval> <https://sse.local/approval/y> <${DATA}> .
 <https://sse.local/approval/y> <${RDF}type> <${SSE}ApprovalRecord> <${DATA}> .
 <https://sse.local/approval/y> <${SSE}approvedBy> <https://sse.local/person/p3> <${DATA}> .
+`;
+
+// ApprovalRule is approval policy, not personal data: non-all scopes may read it
+// as reference data even though they cannot see other departments' reports.
+const RULE_SCOPE_NQ = `${NQ}
+<https://sse.local/rule/ar1> <${RDF}type> <${SSE}ApprovalRule> <${DATA}> .
+<https://sse.local/rule/ar1> <${SSE}name> "差旅规则" <${DATA}> .
+<https://sse.local/rule/ar1> <${SSE}minAmount> "0" <${DATA}> .
+<https://sse.local/rule/ar1> <${SSE}maxAmount> "1000" <${DATA}> .
+<https://sse.local/rule/ar1> <${SSE}isActive> "true" <${DATA}> .
+<https://sse.local/rule/ar2> <${RDF}type> <${SSE}ApprovalRule> <${DATA}> .
+<https://sse.local/rule/ar2> <${SSE}name> "大额规则" <${DATA}> .
+<https://sse.local/rule/ar2> <${SSE}minAmount> "1000" <${DATA}> .
+<https://sse.local/rule/ar2> <${SSE}maxAmount> "5000" <${DATA}> .
+<https://sse.local/rule/ar2> <${SSE}isActive> "false" <${DATA}> .
 `;
 
 describe('OntologyQueryService', () => {
@@ -509,6 +524,46 @@ describe('OntologyQueryService', () => {
 
     expect(await uris('PaymentReceipt', self)).toEqual(['https://sse.local/payment/pay1']);
     expect(await uris('PaymentReceipt', department)).toEqual(['https://sse.local/payment/pay1']);
+  });
+
+  it('lets non-all scopes read approval rules as reference data', async () => {
+    const svc = await makeServiceWith(RULE_SCOPE_NQ);
+    const scopes: Scope[] = [
+      { kind: 'self', userId: 'p1' },
+      { kind: 'department', department: '技术部' },
+      { kind: 'departments', departments: ['技术部'] },
+    ];
+    const expected = ['https://sse.local/rule/ar1', 'https://sse.local/rule/ar2'];
+
+    for (const scope of scopes) {
+      const listed = await svc.listEntities({ type: 'ApprovalRule', pageSize: 1000, scope });
+      expect(listed.results.map((entity) => entity.uri).sort()).toEqual(expected);
+      expect(await svc.getEntity('https://sse.local/rule/ar1', scope)).not.toBeNull();
+    }
+
+    const denied = await svc.listEntities({
+      type: 'ApprovalRule',
+      pageSize: 1000,
+      scope: { kind: 'deny' },
+    });
+    expect(denied).toEqual({ results: [], total: 0 });
+    expect(await svc.getEntity('https://sse.local/rule/ar1', { kind: 'deny' })).toBeNull();
+  });
+
+  it('does not widen report scope when approval rules become visible', async () => {
+    const svc = await makeServiceWith(RULE_SCOPE_NQ);
+    const self = { kind: 'self', userId: 'p1' } as const;
+
+    const reports = await svc.listEntities({
+      type: 'ExpenseReport',
+      pageSize: 1000,
+      scope: self,
+    });
+    expect(reports.results.map((entity) => entity.uri).sort()).toEqual([
+      'https://sse.local/report/r1',
+      'https://sse.local/report/r3',
+    ]);
+    expect(await svc.getEntity('https://sse.local/report/r2', self)).toBeNull();
   });
 
   it('allows internal callers to request more than the legacy 20-entity default', async () => {
