@@ -9,8 +9,11 @@
 
     <form class="panel-form" @submit.prevent="runImpact">
       <label>
-        规则 ID
-        <input v-model="ruleId" class="input-sm" placeholder="如 rule-1（可选）" />
+        规则
+        <select v-model="ruleId" aria-label="规则" class="input-sm">
+          <option value="">全部规则（可选）</option>
+          <option v-for="r in rules" :key="r.id" :value="r.id">{{ r.label }}</option>
+        </select>
       </label>
       <label>
         费用类别
@@ -121,11 +124,18 @@ interface CategoryOption {
   name: string
 }
 
+interface RuleOption {
+  id: string
+  name: string
+  label: string
+}
+
 const emit = defineEmits<{
   (event: 'select', uri: string): void
 }>()
 
 const ruleId = ref('')
+const rules = ref<RuleOption[]>([])
 const categoryId = ref('')
 const department = ref('')
 const amountDelta = ref<number | null>(null)
@@ -176,12 +186,36 @@ async function loadCategories(): Promise<void> {
   }
 }
 
+async function loadRules(): Promise<void> {
+  try {
+    const response = await ontologyApi.entities({ type: 'ApprovalRule' })
+    const payload = response.data as unknown
+    const rows = Array.isArray(payload)
+      ? payload
+      : ((payload as { results?: unknown[] })?.results ?? [])
+    rules.value = (rows as Array<{ uri?: string; properties?: Record<string, unknown> }>)
+      .filter((row) => row.properties?.isActive !== false)
+      .map((row) => {
+        const id = localName(row.uri ?? '')
+        const props = row.properties ?? {}
+        const name = typeof props.name === 'string' && props.name ? props.name : id
+        const min = props.minAmount
+        const max = props.maxAmount
+        const label = min != null && max != null ? `${name} (${String(min)} - ${String(max)})` : name
+        return { id, name, label }
+      })
+      .filter((rule) => !!rule.id)
+  } catch {
+    rules.value = []
+  }
+}
+
 async function runImpact(): Promise<void> {
   loading.value = true
   error.value = null
   try {
     const body: Record<string, unknown> = {}
-    if (ruleId.value.trim()) body.rule_id = ruleId.value.trim()
+    if (ruleId.value) body.rule_id = ruleId.value
     if (categoryId.value) body.category_id = categoryId.value
     if (department.value.trim()) body.department = department.value.trim()
     if (amountDelta.value !== null && Number.isFinite(amountDelta.value)) {
@@ -198,6 +232,8 @@ async function runImpact(): Promise<void> {
 }
 
 onMounted(() => {
+  // loadRules 先于 loadCategories:两个请求并发,但调用顺序固定,便于测试用一次性 mock 精确命中。
+  void loadRules()
   void loadCategories()
 })
 </script>
