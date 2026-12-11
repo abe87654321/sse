@@ -200,4 +200,49 @@ describe('ImpactPanel', () => {
     await flushPromises()
     expect(mocks.impact).toHaveBeenCalledWith({})
   })
+
+  it('shows the plain-language summary for a hypothetical result', async () => {
+    mocks.impact.mockResolvedValueOnce({ data: { ...emptyImpact, counts: { reports: 3, people: 2, pending: 1 }, hypothetical: true } })
+    const wrapper = mount(ImpactPanel)
+    await flushPromises()
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.find('.plain-summary').text()).toBe('模拟结果:影响 3 张报销单、2 人,其中 1 张待审批')
+  })
+
+  it('shows the current-state summary when nothing is simulated', async () => {
+    mocks.impact.mockResolvedValueOnce({ data: { ...emptyImpact, counts: { reports: 5, people: 4, pending: 0 } } })
+    const wrapper = mount(ImpactPanel)
+    await flushPromises()
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.find('.plain-summary').text()).toBe('当前条件下共 5 张报销单、4 人')
+  })
+
+  it('replaces the raw category id in the reason column with the category name', async () => {
+    mocks.impact.mockResolvedValueOnce({ data: {
+      ...emptyImpact,
+      counts: { reports: 1, people: 0, pending: 1 },
+      affected_reports: [{ uri: 'https://sse.local/report/RE-1', serialNo: 'RE-1', amount: 100, status: 'pending', reason: '类别 cat-1；金额 100 落在 [0, 5000)' }],
+    } })
+    const wrapper = mount(ImpactPanel)
+    await flushPromises()
+    await wrapper.find('select[aria-label="费用类别"]').setValue('cat-1')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.find('.result-table .reason').text()).toContain('类别 差旅')
+    expect(wrapper.find('.result-table .reason').text()).not.toContain('cat-1')
+  })
+
+  it('disables the submit button while an impact run is in flight', async () => {
+    let resolveImpact!: (value: unknown) => void
+    mocks.impact.mockImplementationOnce(() => new Promise((resolve) => { resolveImpact = resolve }))
+    const wrapper = mount(ImpactPanel)
+    await flushPromises()
+    await wrapper.find('form').trigger('submit')
+    expect((wrapper.find('button[type="submit"]').element as HTMLButtonElement).disabled).toBe(true)
+    resolveImpact({ data: emptyImpact })
+    await flushPromises()
+    expect((wrapper.find('button[type="submit"]').element as HTMLButtonElement).disabled).toBe(false)
+  })
 })

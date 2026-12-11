@@ -73,6 +73,7 @@
     <p v-if="error" class="panel-error">{{ error }}</p>
 
     <template v-if="result">
+      <p v-if="plainSummary" class="plain-summary">{{ plainSummary }}</p>
       <div class="count-grid">
         <div class="count-card">
           <span class="count-value">{{ result.counts.reports }}</span>
@@ -113,7 +114,7 @@
               </td>
               <td class="numeric">{{ report.amount }}</td>
               <td>{{ report.status }}</td>
-              <td class="reason">{{ report.reason }}</td>
+              <td class="reason">{{ displayReason(report.reason) }}</td>
             </tr>
           </tbody>
         </table>
@@ -148,7 +149,7 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import api from '../../api/index'
 import { ontologyApi, type ImpactResult } from '../../api/ontology'
 import { localName } from './utils'
@@ -180,6 +181,25 @@ const categories = ref<CategoryOption[]>([])
 const loading = ref(false)
 const error = ref<string | null>(null)
 const result = ref<ImpactResult | null>(null)
+
+// 人话摘要:先说结论,细节留给下面的计数卡与明细表。
+const plainSummary = computed(() => {
+  const r = result.value
+  if (!r) return ''
+  if (r.hypothetical) {
+    return `模拟结果:影响 ${r.counts.reports} 张报销单、${r.counts.people} 人,其中 ${r.counts.pending} 张待审批`
+  }
+  return `当前条件下共 ${r.counts.reports} 张报销单、${r.counts.people} 人`
+})
+
+// 后端 reason 里的类别是裸 id,渲染层换成名称(只替换已知类别,不动其他文本)。
+function displayReason(reason: string): string {
+  let text = reason
+  for (const category of categories.value) {
+    if (category.id) text = text.split(`类别 ${category.id}`).join(`类别 ${category.name}`)
+  }
+  return text
+}
 
 function errorMessage(err: unknown): string {
   const anyErr = err as {
@@ -328,6 +348,12 @@ onMounted(() => {
   margin: 12px 0 0;
   color: #b42318;
   font-size: 0.82rem;
+}
+.plain-summary {
+  margin: 14px 0 0;
+  font-size: 0.88rem;
+  color: var(--text-primary);
+  font-weight: 500;
 }
 .count-grid {
   display: grid;
