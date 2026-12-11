@@ -161,4 +161,43 @@ describe('ImpactPanel', () => {
     await flushPromises()
     expect(mocks.impact).toHaveBeenCalledWith({})
   })
+
+  it('sends min_amount and max_amount when the range inputs are filled', async () => {
+    const wrapper = mount(ImpactPanel)
+    await flushPromises()
+    await wrapper.find('input[aria-label="金额下限"]').setValue('1000')
+    await wrapper.find('input[aria-label="金额上限"]').setValue('5000')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(mocks.impact).toHaveBeenCalledWith({ min_amount: 1000, max_amount: 5000 })
+  })
+
+  it('disables the amount-delta input when no rule is selected', async () => {
+    const wrapper = mount(ImpactPanel)
+    await flushPromises()
+    expect((wrapper.find('input[aria-label="金额平移"]').element as HTMLInputElement).disabled).toBe(true)
+  })
+
+  it('enables and sends amount_delta when a rule is selected', async () => {
+    const wrapper = mount(ImpactPanel)
+    await flushPromises()
+    await wrapper.find('select[aria-label="规则"]').setValue('rule-1')
+    const delta = wrapper.find('input[aria-label="金额平移"]')
+    expect((delta.element as HTMLInputElement).disabled).toBe(false)
+    await delta.setValue('500')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(mocks.impact).toHaveBeenCalledWith({ rule_id: 'rule-1', amount_delta: 500 })
+  })
+
+  it('drops amount_delta from the payload when the rule is deselected afterwards', async () => {
+    const wrapper = mount(ImpactPanel)
+    await flushPromises()
+    await wrapper.find('select[aria-label="规则"]').setValue('rule-1')
+    await wrapper.find('input[aria-label="金额平移"]').setValue('500')
+    await wrapper.find('select[aria-label="规则"]').setValue('')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(mocks.impact).toHaveBeenCalledWith({})
+  })
 })

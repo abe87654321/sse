@@ -32,8 +32,38 @@
         </select>
       </label>
       <label>
-        金额变化
-        <input v-model.number="amountDelta" type="number" step="0.01" class="input-sm" placeholder="如 100 或 -50" />
+        金额下限
+        <input
+          v-model.number="minAmount"
+          type="number"
+          step="0.01"
+          class="input-sm"
+          placeholder="可选，如 1000"
+          aria-label="金额下限"
+        />
+      </label>
+      <label>
+        金额上限
+        <input
+          v-model.number="maxAmount"
+          type="number"
+          step="0.01"
+          class="input-sm"
+          placeholder="可选，如 5000"
+          aria-label="金额上限"
+        />
+      </label>
+      <label>
+        金额平移
+        <input
+          v-model.number="amountDelta"
+          type="number"
+          step="0.01"
+          class="input-sm"
+          :disabled="!ruleId"
+          placeholder="需先选规则，模拟区间 ±"
+          aria-label="金额平移"
+        />
       </label>
       <button type="submit" class="btn-primary btn-sm" :disabled="loading">
         {{ loading ? '分析中...' : '分析' }}
@@ -143,6 +173,8 @@ const rules = ref<RuleOption[]>([])
 const categoryId = ref('')
 const department = ref('')
 const departments = ref<string[]>([])
+const minAmount = ref<number | null>(null)
+const maxAmount = ref<number | null>(null)
 const amountDelta = ref<number | null>(null)
 const categories = ref<CategoryOption[]>([])
 const loading = ref(false)
@@ -227,7 +259,14 @@ async function runImpact(): Promise<void> {
     if (ruleId.value) body.rule_id = ruleId.value
     if (categoryId.value) body.category_id = categoryId.value
     if (department.value) body.department = department.value
-    if (amountDelta.value !== null && Number.isFinite(amountDelta.value)) {
+    if (minAmount.value !== null && Number.isFinite(minAmount.value)) {
+      body.min_amount = minAmount.value
+    }
+    if (maxAmount.value !== null && Number.isFinite(maxAmount.value)) {
+      body.max_amount = maxAmount.value
+    }
+    // 后端语义:amount_delta 只在有规则(或金额范围)时参与过滤;单独填写会空转,故仅在选规则时提交。
+    if (ruleId.value && amountDelta.value !== null && Number.isFinite(amountDelta.value)) {
       body.amount_delta = amountDelta.value
     }
     const response = await ontologyApi.impact(body)
