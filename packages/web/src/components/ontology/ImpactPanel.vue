@@ -17,16 +17,19 @@
       </label>
       <label>
         费用类别
-        <select v-model="categoryId" class="input-sm">
+        <select v-model="categoryId" aria-label="费用类别" class="input-sm">
           <option value="">全部类别</option>
           <option v-for="category in categories" :key="category.id" :value="category.id">
-            {{ category.name }}（{{ category.id }}）
+            {{ category.name }}
           </option>
         </select>
       </label>
       <label>
         部门
-        <input v-model="department" class="input-sm" placeholder="如 研发（可选）" />
+        <select v-model="department" aria-label="部门" class="input-sm">
+          <option value="">全部部门（可选）</option>
+          <option v-for="d in departments" :key="d" :value="d">{{ d }}</option>
+        </select>
       </label>
       <label>
         金额变化
@@ -116,6 +119,7 @@
 
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
+import api from '../../api/index'
 import { ontologyApi, type ImpactResult } from '../../api/ontology'
 import { localName } from './utils'
 
@@ -138,6 +142,7 @@ const ruleId = ref('')
 const rules = ref<RuleOption[]>([])
 const categoryId = ref('')
 const department = ref('')
+const departments = ref<string[]>([])
 const amountDelta = ref<number | null>(null)
 const categories = ref<CategoryOption[]>([])
 const loading = ref(false)
@@ -161,28 +166,32 @@ function shortUri(uri: string): string {
   return localName(uri) || uri
 }
 
-function categoryIdFromUri(uri: string): string {
-  return localName(uri)
+async function loadCategories(): Promise<void> {
+  // 与校验面板一致:类别来自 DB 端点,与规则/单据使用同一 id 空间。
+  try {
+    const response = await api.get('/categories')
+    categories.value = (response.data as CategoryOption[]) || []
+  } catch {
+    categories.value = []
+  }
 }
 
-async function loadCategories(): Promise<void> {
+async function loadDepartments(): Promise<void> {
   try {
-    const response = await ontologyApi.entities({ type: 'ExpenseCategory' })
+    const response = await ontologyApi.entities({ type: 'Department' })
     const payload = response.data as unknown
     const rows = Array.isArray(payload)
       ? payload
       : ((payload as { results?: unknown[] })?.results ?? [])
-    categories.value = (rows as Array<{ uri?: string; properties?: Record<string, string> }>)
+    const names = (rows as Array<{ uri?: string; properties?: Record<string, unknown> }>)
       .map((row) => {
-        const uri = row.uri ?? ''
-        return {
-          id: categoryIdFromUri(uri),
-          name: row.properties?.name || categoryIdFromUri(uri),
-        }
+        const name = row.properties?.name
+        return typeof name === 'string' && name ? name : localName(row.uri ?? '')
       })
-      .filter((category) => !!category.id)
+      .filter(Boolean)
+    departments.value = [...new Set(names)]
   } catch {
-    categories.value = []
+    departments.value = []
   }
 }
 
@@ -217,7 +226,7 @@ async function runImpact(): Promise<void> {
     const body: Record<string, unknown> = {}
     if (ruleId.value) body.rule_id = ruleId.value
     if (categoryId.value) body.category_id = categoryId.value
-    if (department.value.trim()) body.department = department.value.trim()
+    if (department.value) body.department = department.value
     if (amountDelta.value !== null && Number.isFinite(amountDelta.value)) {
       body.amount_delta = amountDelta.value
     }
@@ -232,8 +241,9 @@ async function runImpact(): Promise<void> {
 }
 
 onMounted(() => {
-  // loadRules 先于 loadCategories:两个请求并发,但调用顺序固定,便于测试用一次性 mock 精确命中。
+  // loadRules 先于其余加载:请求并发,但调用顺序固定,便于测试用一次性 mock 精确命中。
   void loadRules()
+  void loadDepartments()
   void loadCategories()
 })
 </script>

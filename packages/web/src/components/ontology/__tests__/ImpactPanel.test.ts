@@ -30,12 +30,29 @@ const ruleRows = [
   { uri: 'https://sse.local/rule/rule-2', properties: { name: '大额', minAmount: '5000', maxAmount: '20000', isActive: false } },
 ]
 
-function mockEntities(overrides: { rules?: typeof ruleRows } = {}) {
+const departmentRows = [
+  { uri: 'https://sse.local/dept/研发', properties: { name: '研发' } },
+  { uri: 'https://sse.local/dept/行政部', properties: { name: '行政部' } },
+]
+
+function mockEntities(overrides: { rules?: typeof ruleRows; departments?: typeof departmentRows } = {}) {
   mocks.entities.mockImplementation((params: { type?: string }) => {
     if (params.type === 'ApprovalRule') {
       return Promise.resolve({ data: overrides.rules ?? ruleRows })
     }
+    if (params.type === 'Department') {
+      return Promise.resolve({ data: overrides.departments ?? departmentRows })
+    }
     return Promise.reject(new Error('unexpected entity type ' + params.type))
+  })
+}
+
+function mockApiGet(overrides: { categories?: Array<{ id: string; name: string }> } = {}) {
+  mocks.apiGet.mockImplementation((url: string) => {
+    if (url === '/categories') {
+      return Promise.resolve({ data: overrides.categories ?? [{ id: 'cat-1', name: '差旅' }] })
+    }
+    return Promise.reject(new Error('unexpected url ' + url))
   })
 }
 
@@ -46,6 +63,7 @@ describe('ImpactPanel', () => {
     mocks.entities.mockReset()
     mocks.apiGet.mockReset()
     mockEntities()
+    mockApiGet()
   })
 
   it('loads active approval rules into the rule dropdown', async () => {
@@ -100,5 +118,47 @@ describe('ImpactPanel', () => {
     await wrapper.find('form').trigger('submit')
     await flushPromises()
     expect(wrapper.text()).toContain('本体服务未启用')
+  })
+
+  it('loads departments into the department dropdown by name', async () => {
+    const wrapper = mount(ImpactPanel)
+    await flushPromises()
+    expect(mocks.entities).toHaveBeenCalledWith({ type: 'Department' })
+    const options = wrapper.find('select[aria-label="部门"]').findAll('option')
+    expect(options.map((o) => o.text())).toContain('研发')
+  })
+
+  it('selecting a department sends the department name', async () => {
+    const wrapper = mount(ImpactPanel)
+    await flushPromises()
+    await wrapper.find('select[aria-label="部门"]').setValue('研发')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(mocks.impact).toHaveBeenCalledWith({ department: '研发' })
+  })
+
+  it('loads categories from /categories and shows names without ids', async () => {
+    const wrapper = mount(ImpactPanel)
+    await flushPromises()
+    expect(mocks.apiGet).toHaveBeenCalledWith('/categories')
+    const select = wrapper.find('select[aria-label="费用类别"]')
+    const options = select.findAll('option')
+    expect(options.map((o) => o.text())).toContain('差旅')
+    expect(select.text()).not.toContain('cat-1')
+    await select.setValue('cat-1')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(mocks.impact).toHaveBeenCalledWith({ category_id: 'cat-1' })
+  })
+
+  it('keeps the form working when /categories fails to load', async () => {
+    mocks.apiGet.mockRejectedValueOnce(new Error('boom')) // 消耗 /categories 分支
+    const wrapper = mount(ImpactPanel)
+    await flushPromises()
+    const options = wrapper.find('select[aria-label="费用类别"]').findAll('option')
+    expect(options).toHaveLength(1) // 仅占位项
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(mocks.impact).toHaveBeenCalledWith({})
   })
 })
