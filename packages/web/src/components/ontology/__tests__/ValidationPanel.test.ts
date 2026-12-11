@@ -140,6 +140,86 @@ describe('ValidationPanel', () => {
     expect(mocks.validate).toHaveBeenCalledWith({ amount: 50 })
   })
 
+  it('shows the plain-language approval chain on a passing result', async () => {
+    mocks.validate.mockResolvedValueOnce({ data: { ...emptyResult, matched_rule: {
+      id: 'rule1',
+      uri: 'https://sse.local/rule/rule1',
+      name: '小额',
+      min_amount: 0,
+      max_amount: 5000,
+      amount_range: '0 - 5000',
+      approval_steps: 2,
+      approval_chain: [
+        { step: 1, role: 'dept_approver', label: '部门审批人' },
+        { step: 2, role: 'finance', label: '财务' },
+      ],
+    } } })
+    const wrapper = mount(ValidationPanel)
+    await flushPromises()
+    await wrapper.find('input[aria-label="金额"]').setValue('100')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.find('.plain-summary').text()).toBe('会走:第 1 步 部门审批人 → 第 2 步 财务')
+  })
+
+  it('shows the no-rule notice when no rule matches', async () => {
+    mocks.validate.mockResolvedValueOnce({ data: {
+      ...emptyResult,
+      valid: false,
+      issues: [{ code: 'no_matching_rule', message: '未匹配到有效的审批规则', evidence: [] }],
+      matched_rule: null,
+    } })
+    const wrapper = mount(ValidationPanel)
+    await flushPromises()
+    await wrapper.find('input[aria-label="金额"]').setValue('100')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.find('.plain-summary').text()).toBe('未匹配到审批规则')
+  })
+
+  it('shows the issue count summary when validation fails', async () => {
+    mocks.validate.mockResolvedValueOnce({ data: {
+      ...emptyResult,
+      valid: false,
+      issues: [
+        { code: 'missing_approver', message: '审批步骤 1 没有在职审批人', evidence: [] },
+        { code: 'invoice_not_verified', message: '发票 NO-1 核对状态为 fail', evidence: [] },
+      ],
+      matched_rule: {
+        id: 'rule2',
+        uri: 'https://sse.local/rule/rule2',
+        name: '中额',
+        min_amount: 0,
+        max_amount: 10000,
+        amount_range: '0 - 10000',
+        approval_steps: 2,
+        approval_chain: [
+          { step: 1, role: 'dept_approver', label: '部门审批人' },
+          { step: 2, role: 'finance', label: '财务' },
+        ],
+      },
+    } })
+    const wrapper = mount(ValidationPanel)
+    await flushPromises()
+    await wrapper.find('input[aria-label="金额"]').setValue('100')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.find('.plain-summary').text()).toBe('2 个问题需要处理')
+  })
+
+  it('disables the submit button while a validation is in flight', async () => {
+    let resolveValidate!: (value: unknown) => void
+    mocks.validate.mockImplementationOnce(() => new Promise((resolve) => { resolveValidate = resolve }))
+    const wrapper = mount(ValidationPanel)
+    await flushPromises()
+    await wrapper.find('input[aria-label="金额"]').setValue('10')
+    await wrapper.find('form').trigger('submit')
+    expect((wrapper.find('button[type="submit"]').element as HTMLButtonElement).disabled).toBe(true)
+    resolveValidate({ data: emptyResult })
+    await flushPromises()
+    expect((wrapper.find('button[type="submit"]').element as HTMLButtonElement).disabled).toBe(false)
+  })
+
   it('shows the backend error message when validate is rejected (403 out of scope)', async () => {
     mocks.validate.mockRejectedValueOnce({ response: { data: { error: { message: '无权校验该报销单' } } } })
     const wrapper = mount(ValidationPanel)

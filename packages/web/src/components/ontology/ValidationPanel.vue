@@ -44,6 +44,7 @@
     <p v-if="error" class="panel-error">{{ error }}</p>
 
     <template v-if="result">
+      <p v-if="plainSummary" class="plain-summary">{{ plainSummary }}</p>
       <div class="result-summary">
         <span class="badge" :class="result.valid ? 'badge-valid' : 'badge-invalid'">
           {{ result.valid ? '通过' : '未通过' }}
@@ -103,7 +104,7 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import api from '../../api/index'
 import { ontologyApi, type ValidateResult } from '../../api/ontology'
 import { localName } from './utils'
@@ -133,6 +134,22 @@ const reports = ref<ReportOption[]>([])
 const loading = ref(false)
 const error = ref<string | null>(null)
 const result = ref<ValidateResult | null>(null)
+
+// 人话摘要：未命中规则 > 问题数 > 审批走向。步骤文案与下方「命中规则」区保持一致。
+const plainSummary = computed(() => {
+  const r = result.value
+  if (!r) return ''
+  const chain = (r.matched_rule?.approval_chain ?? []) as Array<{
+    step?: number
+    role?: string
+    label?: string
+  }>
+  if (!r.matched_rule || chain.length === 0) return '未匹配到审批规则'
+  if (!r.valid) return `${r.issues.length} 个问题需要处理`
+  return `会走:${chain
+    .map((step, i) => `第 ${step.step ?? i + 1} 步 ${step.label || step.role || '未知审批人'}`)
+    .join(' → ')}`
+})
 
 onMounted(() => {
   // 单据下拉按 /expenses 的角色分权自动过滤；加载失败时静默降级为金额试算模式。
@@ -242,6 +259,13 @@ async function runValidation(): Promise<void> {
   color: #b42318;
   font-size: 0.82rem;
 }
+.plain-summary {
+  margin: 14px 0 0;
+  font-size: 0.88rem;
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
 .result-summary {
   display: flex;
   flex-wrap: wrap;
