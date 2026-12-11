@@ -191,6 +191,16 @@ function childScopePatterns(entity: string, reportOwner: string): string[] {
   ];
 }
 
+/**
+ * ApprovalRule is approval policy, not personal data. Every authenticated role
+ * may read it, so the impact-analysis rule dropdown is usable for business
+ * users. This is the same visibility `/ontology/validate` already gives via
+ * `matchedRuleView`, so keep both scope implementations on this one definition.
+ */
+function referenceScopePatterns(entity: string): string[] {
+  return [`{ ${entity} a <${sse('ApprovalRule')}> }`];
+}
+
 function scopePatterns(scope: Scope, entity: string): string[] {
   switch (scope.kind) {
     case 'all':
@@ -207,6 +217,8 @@ function scopePatterns(scope: Scope, entity: string): string[] {
         UNION
         { FILTER(${entity} = ${person}) }
         UNION
+        ${referenceScopePatterns(entity).join('\n        UNION\n        ')}
+        UNION
         ${childScopePatterns(entity, reportOwner).join('\n        UNION\n        ')}
       }`];
     }
@@ -217,6 +229,8 @@ function scopePatterns(scope: Scope, entity: string): string[] {
         `?scopeReport <${sse('submittedBy')}> ?scopePerson . ?scopePerson <${sse('belongsTo')}> ?scopeDept . ?scopeDept <${sse('name')}> ${name}`;
       return [`{
         ${departmentPattern(entity, scope.department)}
+        UNION
+        ${referenceScopePatterns(entity).join('\n        UNION\n        ')}
         UNION
         ${childScopePatterns(entity, reportOwner).join('\n        UNION\n        ')}
       }`];
@@ -232,6 +246,8 @@ function scopePatterns(scope: Scope, entity: string): string[] {
         .join('\n        UNION\n        ');
       return [`{
         ${direct}
+        UNION
+        ${referenceScopePatterns(entity).join('\n        UNION\n        ')}
         UNION
         ${childScopePatterns(entity, reportOwner).join('\n        UNION\n        ')}
       }`];
@@ -812,6 +828,8 @@ ORDER BY ?property`);
         UNION
         { ${subject} <${sse('submittedBy')}> ${person} }
         UNION
+        ${referenceScopePatterns(subject).join('\n        UNION\n        ')}
+        UNION
         ${childScopePatterns(subject, reportOwner).join('\n        UNION\n        ')}
       }`;
     } else if (scope.kind === 'departments') {
@@ -828,6 +846,8 @@ ORDER BY ?property`);
         UNION
         { ${subject} a <${sse('Department')}> . ${subject} <${sse('name')}> ?scopeDeptName . FILTER(?scopeDeptName IN (${list})) }
         UNION
+        ${referenceScopePatterns(subject).join('\n        UNION\n        ')}
+        UNION
         ${childScopePatterns(subject, reportOwner).join('\n        UNION\n        ')}
       }`;
     } else {
@@ -842,6 +862,8 @@ ORDER BY ?property`);
         { ${subject} <${sse('belongsTo')}> ?scopeDept . ?scopeDept <${sse('name')}> ${name} }
         UNION
         { ${subject} a <${sse('Department')}> . ${subject} <${sse('name')}> ${name} }
+        UNION
+        ${referenceScopePatterns(subject).join('\n        UNION\n        ')}
         UNION
         ${childScopePatterns(subject, reportOwner).join('\n        UNION\n        ')}
       }`;
